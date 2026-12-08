@@ -12,6 +12,7 @@ use gpui_kit::{
 use texplorer_core::Location;
 
 use crate::theme::{Palette, RADIUS_CONTROL, path_tooltip, soft_tint, solid};
+use crate::ui::motion::{animate_spinner, animate_tab_enter};
 use crate::ui::workspace::Workspace;
 use crate::updater::UpdateState;
 
@@ -24,6 +25,7 @@ pub fn render_header(
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let active_tab = ws.active_tab_index;
     let split_active = ws.active_tab().map(|t| t.model.split_enabled).unwrap_or(false);
     let show_tabs = ws.settings.show_tabs;
@@ -35,12 +37,14 @@ pub fn render_header(
     );
     let linux_client_decorated = cfg!(target_os = "linux") && show_window_controls;
 
-    let update_pill: Option<SharedString> = match &ws.update_state {
-        UpdateState::Available(info) => Some(format!("Update {}", info.tag_name).into()),
+    let update_pill: Option<(SharedString, bool)> = match &ws.update_state {
+        UpdateState::Available(info) => Some((format!("Update {}", info.tag_name).into(), false)),
         UpdateState::Downloading { info, .. } => {
-            Some(format!("Downloading {}...", info.tag_name).into())
+            Some((format!("Downloading {}...", info.tag_name).into(), true))
         }
-        UpdateState::Installing(info) => Some(format!("Installing {}...", info.tag_name).into()),
+        UpdateState::Installing(info) => {
+            Some((format!("Installing {}...", info.tag_name).into(), true))
+        }
         _ => None,
     };
 
@@ -109,6 +113,7 @@ pub fn render_header(
                     .overflow_x_scroll()
                     .children(ws.tabs.iter().enumerate().map(|(idx, tab)| {
                         let is_active = idx == active_tab;
+                        let tab_anim_key = tab.model.id.as_u128() as u64;
                         let title: SharedString = tab.model.title().into();
                         let tab_full_path: SharedString =
                             tab.model.active_pane_ref().location.display_path().into();
@@ -122,8 +127,9 @@ pub fn render_header(
                             _ => LucideIcon::Folder,
                         };
 
-                        h_flex()
-                            .id(("tab-item", idx))
+                        animate_tab_enter(
+                            h_flex()
+                                .id(("tab-item", idx))
                             .h(px(30.))
                             .max_w(px(210.))
                             .min_w(px(104.))
@@ -214,7 +220,10 @@ pub fn render_header(
                                         }),
                                     )
                                     .child(Icon::new(LucideIcon::X).xsmall()),
-                            )
+                            ),
+                            ("tab-enter", tab_anim_key),
+                            anim,
+                        )
                     })),
             )
             .child(
@@ -246,7 +255,7 @@ pub fn render_header(
                 .items_center()
                 .gap_1()
                 .map(|el| if show_window_controls { el.pr_1p5() } else { el.pr_2() })
-                .when_some(update_pill, |el, label| {
+                .when_some(update_pill, |el, (label, is_busy)| {
                     el.child(
                         div()
                             .id("hdr-update-pill")
@@ -271,7 +280,18 @@ pub fn render_header(
                                     cx,
                                 );
                             }))
-                            .child(Icon::new(LucideIcon::Download).xsmall())
+                            .child(if is_busy {
+                                animate_spinner(
+                                    "hdr-update-spinner",
+                                    solid(p.accent_primary),
+                                    Size::XSmall,
+                                    anim,
+                                )
+                            } else {
+                                Icon::new(LucideIcon::Download)
+                                    .xsmall()
+                                    .into_any_element()
+                            })
                             .child(label),
                     )
                 })

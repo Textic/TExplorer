@@ -8,7 +8,8 @@ use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value as TomlVal
 use crate::entry::{KnownFolderKind, ViewMode};
 use crate::network::NetworkConnection;
 use crate::settings::{
-    AccentPreset, AppSettings, IconStyle, SidebarSection, SizeUnit, ThemePreset, WindowBackdrop,
+    AccentPreset, AnimationMode, AppSettings, IconStyle, QuickAccessItem, SidebarSection, SizeUnit,
+    ThemePreset, WindowBackdrop,
 };
 
 /// Grouping mode for Details and Grid file views.
@@ -531,6 +532,7 @@ struct TomlConfigDocument {
     mono_font_size_px: Option<u8>,
     ui_scale_pct: Option<u16>,
     grid_item_size: Option<u16>,
+    animations: Option<AnimationMode>,
     radius: Option<u8>,
     row_radius: Option<u8>,
     size_unit: Option<SizeUnit>,
@@ -542,6 +544,8 @@ struct TomlConfigDocument {
     show_file_extensions: Option<bool>,
     show_sidebar: Option<bool>,
     show_inspector: Option<bool>,
+    #[serde(alias = "show_recycle_bin", alias = "show_trash")]
+    show_trash_in_quick_access: Option<bool>,
     show_sidebar_p2p_row: Option<bool>,
     calculate_folder_sizes: Option<bool>,
     use_mft_service: Option<bool>,
@@ -558,6 +562,7 @@ struct TomlConfigDocument {
     hidden_sidebar_sections: Option<Vec<SidebarSection>>,
     collapsed_sidebar_sections: Option<Vec<SidebarSection>>,
     quick_access_order: Option<Vec<KnownFolderKind>>,
+    quick_access_items: Option<Vec<QuickAccessItem>>,
     hidden_quick_access: Option<Vec<KnownFolderKind>>,
     pinned_folders: Option<Vec<PathBuf>>,
     network_connections: Option<Vec<NetworkConnection>>,
@@ -591,6 +596,7 @@ struct TomlAppearance {
     #[serde(alias = "ui_scale")]
     ui_scale_pct: Option<u16>,
     grid_item_size: Option<u16>,
+    animations: Option<AnimationMode>,
     radius: Option<u8>,
     row_radius: Option<u8>,
 }
@@ -609,11 +615,14 @@ struct TomlLayout {
     show_file_extensions: Option<bool>,
     show_sidebar: Option<bool>,
     show_inspector: Option<bool>,
+    #[serde(alias = "show_recycle_bin", alias = "show_trash")]
+    show_trash_in_quick_access: Option<bool>,
     show_sidebar_p2p_row: Option<bool>,
     sidebar_section_order: Option<Vec<SidebarSection>>,
     hidden_sidebar_sections: Option<Vec<SidebarSection>>,
     collapsed_sidebar_sections: Option<Vec<SidebarSection>>,
     quick_access_order: Option<Vec<KnownFolderKind>>,
+    quick_access_items: Option<Vec<QuickAccessItem>>,
     hidden_quick_access: Option<Vec<KnownFolderKind>>,
     pinned_folders: Option<Vec<PathBuf>>,
     details_col_name: Option<u16>,
@@ -675,6 +684,7 @@ pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
     if let Some(v) = doc.mono_font_size_px { s.mono_font_size_px = v; }
     if let Some(v) = doc.ui_scale_pct { s.ui_scale_pct = v; }
     if let Some(v) = doc.grid_item_size { s.grid_item_size = v; }
+    if let Some(v) = doc.animations { s.animations = v; }
     if let Some(v) = doc.radius { s.radius = v; }
     if let Some(v) = doc.row_radius { s.row_radius = v; }
     if let Some(v) = doc.size_unit { s.size_unit = v; }
@@ -686,6 +696,7 @@ pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
     if let Some(v) = doc.show_file_extensions { s.show_file_extensions = v; }
     if let Some(v) = doc.show_sidebar { s.show_sidebar = v; }
     if let Some(v) = doc.show_inspector { s.show_inspector = v; }
+    if let Some(v) = doc.show_trash_in_quick_access { s.show_trash_in_quick_access = v; }
     if let Some(v) = doc.show_sidebar_p2p_row { s.show_sidebar_p2p_row = v; }
     if let Some(v) = doc.calculate_folder_sizes { s.calculate_folder_sizes = v; }
     if let Some(v) = doc.use_mft_service { s.use_mft_service = v; }
@@ -702,6 +713,7 @@ pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
     if let Some(v) = doc.hidden_sidebar_sections { s.hidden_sidebar_sections = v; }
     if let Some(v) = doc.collapsed_sidebar_sections { s.collapsed_sidebar_sections = v; }
     if let Some(v) = doc.quick_access_order { s.quick_access_order = v; }
+    if let Some(v) = doc.quick_access_items { s.quick_access_items = v; }
     if let Some(v) = doc.hidden_quick_access { s.hidden_quick_access = v; }
     if let Some(v) = doc.pinned_folders { s.pinned_folders = v; }
     if let Some(v) = doc.network_connections { s.network_connections = v; }
@@ -735,6 +747,7 @@ pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
         if let Some(v) = a.mono_font_size_px { s.mono_font_size_px = v; }
         if let Some(v) = a.ui_scale_pct { s.ui_scale_pct = v; }
         if let Some(v) = a.grid_item_size { s.grid_item_size = v; }
+        if let Some(v) = a.animations { s.animations = v; }
         if let Some(v) = a.radius { s.radius = v; }
         if let Some(v) = a.row_radius { s.row_radius = v; }
     }
@@ -753,11 +766,13 @@ pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
         if let Some(v) = l.show_file_extensions { s.show_file_extensions = v; }
         if let Some(v) = l.show_sidebar { s.show_sidebar = v; }
         if let Some(v) = l.show_inspector { s.show_inspector = v; }
+        if let Some(v) = l.show_trash_in_quick_access { s.show_trash_in_quick_access = v; }
         if let Some(v) = l.show_sidebar_p2p_row { s.show_sidebar_p2p_row = v; }
         if let Some(v) = l.sidebar_section_order { s.sidebar_section_order = v; }
         if let Some(v) = l.hidden_sidebar_sections { s.hidden_sidebar_sections = v; }
         if let Some(v) = l.collapsed_sidebar_sections { s.collapsed_sidebar_sections = v; }
         if let Some(v) = l.quick_access_order { s.quick_access_order = v; }
+        if let Some(v) = l.quick_access_items { s.quick_access_items = v; }
         if let Some(v) = l.hidden_quick_access { s.hidden_quick_access = v; }
         if let Some(v) = l.pinned_folders { s.pinned_folders = v; }
         if let Some(v) = l.details_col_name { s.details_col_name = v; }
@@ -908,6 +923,7 @@ fn apply_settings_to_toml_doc(doc: &mut DocumentMut, s: &AppSettings) {
         t["mono_font_size_px"] = toml_edit::value(i64::from(s.mono_font_size_px));
         t["ui_scale_pct"] = toml_edit::value(i64::from(s.ui_scale_pct));
         t["grid_item_size"] = toml_edit::value(i64::from(s.grid_item_size));
+        t["animations"] = toml_edit::value(s.animations.as_toml_str());
         t["radius"] = toml_edit::value(i64::from(s.radius));
         t["row_radius"] = toml_edit::value(i64::from(s.row_radius));
     }
@@ -958,24 +974,27 @@ fn apply_settings_to_toml_doc(doc: &mut DocumentMut, s: &AppSettings) {
         t["show_file_extensions"] = toml_edit::value(s.show_file_extensions);
         t["show_sidebar"] = toml_edit::value(s.show_sidebar);
         t["show_inspector"] = toml_edit::value(s.show_inspector);
+        t["show_trash_in_quick_access"] = toml_edit::value(s.show_trash_in_quick_access);
         t["show_sidebar_p2p_row"] = toml_edit::value(s.show_sidebar_p2p_row);
         t["details_col_name"] = toml_edit::value(i64::from(s.details_col_name));
         t["details_col_modified"] = toml_edit::value(i64::from(s.details_col_modified));
         t["details_col_type"] = toml_edit::value(i64::from(s.details_col_type));
         t["details_col_size"] = toml_edit::value(i64::from(s.details_col_size));
         t["sidebar_section_order"] = toml_str_array(
-            s.sidebar_section_order
+            s.normalized_sidebar_order()
                 .iter()
                 .map(|sec| sec.as_toml_str().to_string()),
         );
         t["hidden_sidebar_sections"] = toml_str_array(
             s.hidden_sidebar_sections
                 .iter()
+                .filter(|sec| **sec != SidebarSection::Pinned)
                 .map(|sec| sec.as_toml_str().to_string()),
         );
         t["collapsed_sidebar_sections"] = toml_str_array(
             s.collapsed_sidebar_sections
                 .iter()
+                .filter(|sec| **sec != SidebarSection::Pinned)
                 .map(|sec| sec.as_toml_str().to_string()),
         );
         t["quick_access_order"] = toml_str_array(
@@ -984,6 +1003,15 @@ fn apply_settings_to_toml_doc(doc: &mut DocumentMut, s: &AppSettings) {
                 .filter_map(|k| serde_json::to_value(k).ok())
                 .filter_map(|v| v.as_str().map(ToOwned::to_owned)),
         );
+        if s.quick_access_items.is_empty() {
+            t.remove("quick_access_items");
+        } else {
+            t["quick_access_items"] = toml_str_array(
+                s.quick_access_items
+                    .iter()
+                    .map(QuickAccessItem::to_toml_token),
+            );
+        }
         t["hidden_quick_access"] = toml_str_array(
             s.hidden_quick_access
                 .iter()
@@ -1100,6 +1128,8 @@ mono_font_size_px = 13
 ui_scale_pct = 100
 # Grid tile size in pixels (80..=180, default 116)
 grid_item_size = 116
+# UI animations: "full" | "reduced" | "off" (also accepts true / false)
+animations = "full"
 # Corner radius in pixels
 radius = 4
 row_radius = 6
@@ -1136,6 +1166,7 @@ show_hidden_files = false
 show_file_extensions = true
 show_sidebar = true
 show_inspector = false
+show_trash_in_quick_access = true
 show_sidebar_p2p_row = false
 
 [behavior]
@@ -1307,5 +1338,41 @@ bg_base = "#1e1e2e"
         assert_eq!(colors.accent, Some(0xf5c2e7));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_animation_mode_strings_and_booleans() {
+        let off_bool = parse_config_toml("[appearance]\nanimations = false\n").unwrap();
+        assert_eq!(off_bool.animations, AnimationMode::Off);
+        let on_bool = parse_config_toml("animations = true\n").unwrap();
+        assert_eq!(on_bool.animations, AnimationMode::Full);
+        let reduced = parse_config_toml("[appearance]\nanimations = \"reduced\"\n").unwrap();
+        assert_eq!(reduced.animations, AnimationMode::Reduced);
+    }
+
+    #[test]
+    fn parses_trash_quick_access_toggle_and_legacy_pinned_section() {
+        let parsed = parse_config_toml(
+            "[layout]\nshow_trash_in_quick_access = false\nsidebar_section_order = [\"pinned\", \"drives\", \"quick_access\"]\n",
+        )
+        .unwrap();
+        assert!(!parsed.show_trash_in_quick_access);
+        assert_eq!(
+            parsed.normalized_sidebar_order(),
+            vec![
+                SidebarSection::Drives,
+                SidebarSection::QuickAccess,
+                SidebarSection::Network,
+                SidebarSection::LinuxWsl,
+            ]
+        );
+
+        let unified = parse_config_toml(
+            "[layout]\npinned_folders = [\"C:\\\\Projects\"]\nquick_access_items = [\"known:desktop\", \"pinned:C:\\\\Projects\", \"trash\", \"known:downloads\"]\n",
+        )
+        .unwrap();
+        assert_eq!(unified.quick_access_items.len(), 4);
+        assert_eq!(unified.quick_access_items[1], QuickAccessItem::Pinned(PathBuf::from(r"C:\Projects")));
+        assert_eq!(unified.quick_access_items[2], QuickAccessItem::Trash);
     }
 }

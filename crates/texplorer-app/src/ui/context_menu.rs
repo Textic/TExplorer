@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::theme::{RADIUS_CONTROL, RADIUS_ROW, soft_tint, solid};
 use crate::ui::modals::SettingsCategory;
+use crate::ui::motion::animate_context_menu;
 use crate::ui::workspace::Workspace;
 
 #[derive(Debug, Clone)]
@@ -33,6 +34,8 @@ pub enum ContextMenuTarget {
         remote_path: String,
     },
     KnownFolder(KnownFolder),
+    PinnedFolder(PathBuf),
+    Trash,
     Volume(VolumeInfo),
     NetworkConnection(NetworkConnection),
     SidebarSection(SidebarSection),
@@ -101,6 +104,7 @@ enum MenuAction {
     OpenEditor(PathBuf),
     RunCustomScript(Box<CustomScript>, PathBuf, Vec<PathBuf>),
     PinFolder(PathBuf),
+    UnpinFolder(PathBuf),
     ShowWindowsMenu(Vec<PathBuf>),
     ShowWindowsBgMenu(PathBuf),
     RevealInWindowsExplorer(PathBuf),
@@ -109,6 +113,8 @@ enum MenuAction {
     PermanentDeleteSelected(PaneSide),
     RefreshPane(PaneSide),
     HideQuickAccess(KnownFolderKind),
+    HideTrashInQuickAccess,
+    EmptyTrash,
     ToggleSidebarSectionCollapsed(SidebarSection),
     HideSidebarSection(SidebarSection),
     OpenSidebarSettings,
@@ -141,6 +147,7 @@ pub fn render_context_menu(
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let rows = build_rows(ws, &menu.target);
     if rows.is_empty() {
         return div().into_any_element();
@@ -197,12 +204,11 @@ pub fn render_context_menu(
                     }),
                 ),
         )
-        .child(
+        .child(animate_context_menu(
             v_flex()
                 .id("ctx-menu-card")
                 .absolute()
                 .left(px(left))
-                .top(px(top))
                 .w(px(MENU_W))
                 .p_1()
                 .bg(solid(p.bg_elevated))
@@ -293,7 +299,14 @@ pub fn render_context_menu(
                             .into_any_element()
                     }
                 })),
-        )
+            (
+                "ctx-menu-anim",
+                ((left.round() as i32 as u32) as u64)
+                    | (((top.round() as i32 as u32) as u64) << 32),
+            ),
+            top,
+            anim,
+        ))
         .into_any_element()
 }
 
@@ -1089,6 +1102,146 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
             ]);
             rows
         }
+        ContextMenuTarget::PinnedFolder(path) => {
+            let loc = Location::local(path);
+            let mut rows = vec![MenuRow::Item {
+                id: "ctx-pin-open",
+                label: "Open".into(),
+                shortcut: None,
+                icon: MenuIcon::Lucide(LucideIcon::FolderOpen),
+                danger: false,
+                action: MenuAction::OpenEntry(loc.clone(), true),
+            }];
+            if ws.settings.show_tabs {
+                rows.push(MenuRow::Item {
+                    id: "ctx-pin-tab",
+                    label: "Open in New Tab".into(),
+                    shortcut: None,
+                    icon: MenuIcon::Lucide(LucideIcon::Plus),
+                    danger: false,
+                    action: MenuAction::OpenNewTab(loc.clone()),
+                });
+            }
+            rows.extend([
+                MenuRow::Item {
+                    id: "ctx-pin-split",
+                    label: "Open in Split Pane".into(),
+                    shortcut: None,
+                    icon: MenuIcon::Lucide(LucideIcon::Columns2),
+                    danger: false,
+                    action: MenuAction::OpenOppositePane(loc),
+                },
+                MenuRow::Separator,
+                MenuRow::Item {
+                    id: "ctx-pin-analyze",
+                    label: "Analyze Folder Space".into(),
+                    shortcut: None,
+                    icon: MenuIcon::Lucide(LucideIcon::HardDrive),
+                    danger: false,
+                    action: MenuAction::AnalyzeDiskTarget(DiskScanTarget::Folder(path.clone())),
+                },
+                MenuRow::Item {
+                    id: "ctx-pin-copy-path",
+                    label: "Copy Path".into(),
+                    shortcut: None,
+                    icon: MenuIcon::Lucide(LucideIcon::Copy),
+                    danger: false,
+                    action: MenuAction::CopyPath(path.display().to_string()),
+                },
+                MenuRow::Item {
+                    id: "ctx-pin-terminal",
+                    label: "Open Terminal Here".into(),
+                    shortcut: None,
+                    icon: MenuIcon::Lucide(LucideIcon::Terminal),
+                    danger: false,
+                    action: MenuAction::OpenTerminal(path.clone()),
+                },
+                MenuRow::Separator,
+                MenuRow::Item {
+                    id: "ctx-pin-unpin",
+                    label: "Unpin from Quick Access".into(),
+                    shortcut: None,
+                    icon: MenuIcon::Lucide(LucideIcon::PinOff),
+                    danger: true,
+                    action: MenuAction::UnpinFolder(path.clone()),
+                },
+                MenuRow::Item {
+                    id: "ctx-pin-customize",
+                    label: "Customize Sidebar...".into(),
+                    shortcut: None,
+                    icon: MenuIcon::Lucide(LucideIcon::Settings),
+                    danger: false,
+                    action: MenuAction::OpenSidebarSettings,
+                },
+            ]);
+            rows
+        }
+        ContextMenuTarget::Trash => {
+            let loc = Location::Trash;
+            let mut rows = vec![MenuRow::Item {
+                id: "ctx-trash-open",
+                label: if cfg!(target_os = "windows") {
+                    "Open Recycle Bin".into()
+                } else {
+                    "Open Trash".into()
+                },
+                shortcut: None,
+                icon: MenuIcon::Lucide(LucideIcon::Trash),
+                danger: false,
+                action: MenuAction::OpenEntry(loc.clone(), true),
+            }];
+            if ws.settings.show_tabs {
+                rows.push(MenuRow::Item {
+                    id: "ctx-trash-tab",
+                    label: "Open in New Tab".into(),
+                    shortcut: None,
+                    icon: MenuIcon::Lucide(LucideIcon::Plus),
+                    danger: false,
+                    action: MenuAction::OpenNewTab(loc.clone()),
+                });
+            }
+            rows.extend([
+                MenuRow::Item {
+                    id: "ctx-trash-split",
+                    label: "Open in Split Pane".into(),
+                    shortcut: None,
+                    icon: MenuIcon::Lucide(LucideIcon::Columns2),
+                    danger: false,
+                    action: MenuAction::OpenOppositePane(loc),
+                },
+                MenuRow::Separator,
+                MenuRow::Item {
+                    id: "ctx-trash-empty",
+                    label: if cfg!(target_os = "windows") {
+                        "Empty Recycle Bin".into()
+                    } else {
+                        "Empty Trash".into()
+                    },
+                    shortcut: None,
+                    icon: MenuIcon::Lucide(LucideIcon::Trash),
+                    danger: true,
+                    action: MenuAction::EmptyTrash,
+                },
+                MenuRow::Separator,
+                MenuRow::Item {
+                    id: "ctx-trash-hide",
+                    label: "Remove from Quick Access".into(),
+                    shortcut: None,
+                    icon: MenuIcon::Lucide(LucideIcon::EyeOff),
+                    danger: true,
+                    action: MenuAction::HideTrashInQuickAccess,
+                },
+                MenuRow::Item {
+                    id: "ctx-trash-customize",
+                    label: "Customize Sidebar...".into(),
+                    shortcut: None,
+                    icon: MenuIcon::Lucide(LucideIcon::Settings),
+                    danger: false,
+                    action: MenuAction::OpenSidebarSettings,
+                },
+            ]);
+            rows
+        }
         ContextMenuTarget::Volume(vol) => {
             let loc = Location::local(&vol.root_path);
             let mut rows = vec![MenuRow::Item {
@@ -1501,6 +1654,7 @@ fn execute_action(
             ws.run_custom_script_action(*script, cwd, selected, cx);
         }
         MenuAction::PinFolder(path) => ws.pin_folder(path, cx),
+        MenuAction::UnpinFolder(path) => ws.unpin_folder(&path, cx),
         MenuAction::ShowWindowsMenu(paths) => ws.show_native_windows_menu(paths, cx),
         MenuAction::ShowWindowsBgMenu(dir) => ws.show_native_windows_bg_menu(dir, cx),
         MenuAction::RevealInWindowsExplorer(path) => ws.reveal_in_windows_explorer(&path, cx),
@@ -1509,6 +1663,8 @@ fn execute_action(
         MenuAction::PermanentDeleteSelected(side) => ws.prompt_permanent_delete(side, cx),
         MenuAction::RefreshPane(side) => ws.refresh_pane(side, window, cx),
         MenuAction::HideQuickAccess(kind) => ws.hide_quick_access(kind, cx),
+        MenuAction::HideTrashInQuickAccess => ws.hide_trash_in_quick_access(cx),
+        MenuAction::EmptyTrash => ws.empty_trash_action(cx),
         MenuAction::ToggleSidebarSectionCollapsed(sec) => {
             ws.toggle_sidebar_section_collapsed(sec, cx);
         }

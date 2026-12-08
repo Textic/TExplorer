@@ -16,8 +16,8 @@ use gpui_kit::{
     div, prelude::*, px, relative,
 };
 use texplorer_core::{
-    AccentPreset, IconStyle, PaneSide, SidebarSection, SizeUnit, ThemePreset, ViewMode,
-    WindowBackdrop,
+    AccentPreset, AnimationMode, IconStyle, PaneSide, QuickAccessItem, SidebarSection, SizeUnit,
+    ThemePreset, ViewMode, WindowBackdrop,
 };
 use texplorer_mft::IndexServiceInstallState;
 use texplorer_platform::{DefaultExplorerStatus, DesktopAppEntry, supports_native_mica};
@@ -26,11 +26,12 @@ use uuid::Uuid;
 use crate::theme::{
     Palette, RADIUS_CONTROL, RADIUS_ROW, full_hit_input, known_folder_icon, soft_tint, solid,
 };
+use crate::ui::motion::{animate_backdrop, animate_live_progress, animate_modal_card, animate_spinner};
 use crate::ui::network::{
     NetworkConnectModalState, P2pModalState, render_network_connect_modal, render_p2p_modal,
 };
 use crate::ui::sidebar::{
-    DraggedPinnedFolder, DraggedQuickAccessItem, DraggedSidebarSection, SidebarDragGhost,
+    DraggedQuickAccessItem, DraggedSidebarSection, SidebarDragGhost,
 };
 use crate::ui::workspace::Workspace;
 use crate::updater::{CURRENT_VERSION, UpdateState, format_download_bytes};
@@ -185,6 +186,15 @@ pub fn render_active_modal(
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
+    let modal_key: u64 = match modal {
+        ActiveModal::Settings => 1,
+        ActiveModal::TextPrompt { .. } => 2,
+        ActiveModal::ConfirmPermanentDelete { .. } => 3,
+        ActiveModal::NetworkConnect(_) => 4,
+        ActiveModal::P2p(_) => 5,
+        ActiveModal::OpenWithPicker { .. } => 6,
+    };
     let card = match modal {
         ActiveModal::Settings => render_settings_card(ws, p, cx).into_any_element(),
         ActiveModal::TextPrompt {
@@ -245,7 +255,7 @@ pub fn render_active_modal(
         .items_center()
         .justify_center()
         .occlude()
-        .child(
+        .child(animate_backdrop(
             div()
                 .id("modal-backdrop")
                 .absolute()
@@ -273,8 +283,14 @@ pub fn render_active_modal(
                         this.close_modal(cx);
                     }),
                 ),
-        )
-        .child(div().relative().occlude().child(card))
+            "modal-backdrop-anim",
+            anim,
+        ))
+        .child(animate_modal_card(
+            div().relative().occlude().child(card),
+            ("modal-card-anim", modal_key),
+            anim,
+        ))
 }
 
 fn render_text_prompt_card(
@@ -677,6 +693,15 @@ fn render_settings_card(
     };
 
     let update_busy = ws.update_state.is_busy();
+    let update_anim = ws.animation_mode(cx);
+    let update_download_frac: Option<f32> = match &ws.update_state {
+        UpdateState::Downloading {
+            downloaded_bytes,
+            total_bytes: Some(total),
+            ..
+        } if *total > 0 => Some((*downloaded_bytes as f32 / *total as f32).clamp(0.0, 1.0)),
+        _ => None,
+    };
     let (update_summary, update_hex): (SharedString, u32) = match &ws.update_state {
         UpdateState::Idle => (
             format!("Installed v{CURRENT_VERSION}").into(),
@@ -949,6 +974,37 @@ fn render_settings_card(
                                         )
                                     },
                                 ),
+                        ),
+                )
+                // UI Animations selector (Full / Reduced / Off — also `animations` in config.toml)
+                .child(
+                    v_flex()
+                        .p_3()
+                        .gap_2()
+                        .border_b_1()
+                        .border_color(solid(p.border_subtle))
+                        .child(setting_label(
+                            "Animations",
+                            ws.settings.animations.description(),
+                            p,
+                        ))
+                        .child(
+                            h_flex()
+                                .flex_wrap()
+                                .gap_1p5()
+                                .children(AnimationMode::ALL.into_iter().map(|mode| {
+                                    let id: SharedString =
+                                        format!("anim-mode-{}", mode.as_toml_str()).into();
+                                    choice_pill(
+                                        id,
+                                        mode.label(),
+                                        ws.settings.animations == mode,
+                                        p,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.set_animation_mode(mode, cx);
+                                        }),
+                                    )
+                                })),
                         ),
                 )
                 // Theme Palette selector (Files System / Files Dark / Files Light / Obsidian)
@@ -1718,8 +1774,8 @@ fn render_settings_card(
                                 .justify_between()
                                 .gap_2()
                                 .child(setting_label(
-                                    "Quick Access Folders",
-                                    "Drag folders to reorder them, or toggle which default folders appear in Quick Access.",
+                                    "Quick Access",
+                                    "Drag any folder, pinned folder, or Recycle Bin / Trash to reorder freely, or toggle visibility.",
                                     p,
                                 ))
                                 .when(
@@ -1738,96 +1794,188 @@ fn render_settings_card(
                                 ),
                         )
                         .child({
-                            let ordered_qa = ws.settings.ordered_quick_access(&ws.known_folders);
-                            v_flex().gap_1p5().children(ordered_qa.into_iter().enumerate().map(
-                                |(idx, folder)| {
-                                    let kind = folder.kind;
-                                    let visible = ws.settings.is_quick_access_visible(kind);
-                                    let label: SharedString = folder.name.clone().into();
-                                    let icon = known_folder_icon(kind);
+                            let unified_qa = ws
+                                .settings
+                                .ordered_quick_access_items(&ws.known_folders, true);
+                            v_flex().gap_1p5().children(
+                                unified_qa.into_iter().enumerate().filter_map(|(idx, item)| {
+                                    let (icon, label, visible, is_pinned, known_kind, pinned_path) =
+                                        match &item {
+                                            QuickAccessItem::Known(kind) => {
+                                                let folder = ws
+                                                    .known_folders
+                                                    .iter()
+                                                    .find(|f| f.kind == *kind)?;
+                                                (
+                                                    known_folder_icon(*kind),
+                                                    SharedString::from(folder.name.clone()),
+                                                    ws.settings.is_quick_access_visible(*kind),
+                                                    false,
+                                                    Some(*kind),
+                                                    None,
+                                                )
+                                            }
+                                            QuickAccessItem::Pinned(path) => {
+                                                let name = path
+                                                    .file_name()
+                                                    .map(|n| n.to_string_lossy().into_owned())
+                                                    .unwrap_or_else(|| path.display().to_string());
+                                                (
+                                                    LucideIcon::Pin,
+                                                    SharedString::from(name),
+                                                    true,
+                                                    true,
+                                                    None,
+                                                    Some(path.clone()),
+                                                )
+                                            }
+                                            QuickAccessItem::Trash => (
+                                                LucideIcon::Trash,
+                                                SharedString::from(if cfg!(target_os = "windows") {
+                                                    "Recycle Bin"
+                                                } else {
+                                                    "Trash"
+                                                }),
+                                                ws.settings.show_trash_in_quick_access,
+                                                false,
+                                                None,
+                                                None,
+                                            ),
+                                        };
+                                    let item_over = item.clone();
+                                    let item_drop = item.clone();
                                     let drag_payload = DraggedQuickAccessItem {
-                                        kind,
+                                        item,
                                         label: label.clone(),
                                     };
 
-                                    h_flex()
-                                        .id(("qa-row", idx))
-                                        .w_full()
-                                        .px_2p5()
-                                        .py_1p5()
-                                        .gap_2()
-                                        .items_center()
-                                        .justify_between()
-                                        .rounded(px(RADIUS_CONTROL))
-                                        .cursor_grab()
-                                        .bg(solid(p.bg_surface))
-                                        .border_1()
-                                        .border_color(solid(p.border_subtle))
-                                        .hover(move |s| s.border_color(solid(p.border)))
-                                        .on_drag(drag_payload, move |drag, cursor_offset, _, cx| {
-                                            cx.new(|_| SidebarDragGhost {
-                                                label: drag.label.clone(),
-                                                palette: p,
-                                                cursor_offset,
-                                            })
-                                        })
-                                        .drag_over::<DraggedQuickAccessItem>(
-                                            move |style, drag, _, _| {
-                                                if drag.kind != kind {
-                                                    style
-                                                        .bg(soft_tint(p.accent_primary, 0.14))
-                                                        .border_color(solid(p.accent_primary))
-                                                } else {
-                                                    style
-                                                }
-                                            },
-                                        )
-                                        .on_drop(cx.listener(
-                                            move |this, drag: &DraggedQuickAccessItem, _, cx| {
-                                                cx.stop_propagation();
-                                                this.reorder_quick_access(drag.kind, kind, cx);
-                                            },
-                                        ))
-                                        .child(
-                                            h_flex()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(drag_grip_handle(p))
-                                                .child(Icon::new(icon).xsmall().text_color(
-                                                    if visible {
-                                                        solid(p.accent_primary)
+                                    Some(
+                                        h_flex()
+                                            .id(("qa-row", idx))
+                                            .w_full()
+                                            .px_2p5()
+                                            .py_1p5()
+                                            .gap_2()
+                                            .items_center()
+                                            .justify_between()
+                                            .rounded(px(RADIUS_CONTROL))
+                                            .cursor_grab()
+                                            .bg(solid(p.bg_surface))
+                                            .border_1()
+                                            .border_color(solid(p.border_subtle))
+                                            .hover(move |s| s.border_color(solid(p.border)))
+                                            .on_drag(
+                                                drag_payload,
+                                                move |drag, cursor_offset, _, cx| {
+                                                    cx.new(|_| SidebarDragGhost {
+                                                        label: drag.label.clone(),
+                                                        palette: p,
+                                                        cursor_offset,
+                                                    })
+                                                },
+                                            )
+                                            .drag_over::<DraggedQuickAccessItem>(
+                                                move |style, drag, _, _| {
+                                                    if !drag.item.matches(&item_over) {
+                                                        style
+                                                            .bg(soft_tint(p.accent_primary, 0.14))
+                                                            .border_color(solid(p.accent_primary))
                                                     } else {
-                                                        solid(p.text_muted)
-                                                    },
-                                                ))
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .truncate()
-                                                        .text_xs()
-                                                        .font_medium()
-                                                        .text_color(if visible {
-                                                            solid(p.text_primary)
+                                                        style
+                                                    }
+                                                },
+                                            )
+                                            .on_drop(cx.listener(
+                                                move |this,
+                                                      drag: &DraggedQuickAccessItem,
+                                                      _,
+                                                      cx| {
+                                                    cx.stop_propagation();
+                                                    this.reorder_quick_access_item(
+                                                        drag.item.clone(),
+                                                        item_drop.clone(),
+                                                        cx,
+                                                    );
+                                                },
+                                            ))
+                                            .child(
+                                                h_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(drag_grip_handle(p))
+                                                    .child(Icon::new(icon).xsmall().text_color(
+                                                        if visible {
+                                                            solid(p.accent_primary)
                                                         } else {
                                                             solid(p.text_muted)
-                                                        })
-                                                        .child(label),
-                                                ),
-                                        )
-                                        .child(choice_pill(
-                                            ("qa-vis", idx),
-                                            if visible { "Visible" } else { "Hidden" },
-                                            visible,
-                                            p,
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.toggle_quick_access(kind, cx);
+                                                        },
+                                                    ))
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .text_xs()
+                                                            .font_medium()
+                                                            .text_color(if visible {
+                                                                solid(p.text_primary)
+                                                            } else {
+                                                                solid(p.text_muted)
+                                                            })
+                                                            .child(label),
+                                                    )
+                                                    .when(is_pinned, |el| {
+                                                        el.child(
+                                                            div()
+                                                                .flex_shrink_0()
+                                                                .px_1p5()
+                                                                .py_0p5()
+                                                                .rounded(px(3.))
+                                                                .bg(solid(p.bg_elevated))
+                                                                .text_size(px(10.5))
+                                                                .text_color(solid(p.text_muted))
+                                                                .child("Pinned"),
+                                                        )
+                                                    }),
+                                            )
+                                            .child(if let Some(kind) = known_kind {
+                                                choice_pill(
+                                                    ("qa-vis", idx),
+                                                    if visible { "Visible" } else { "Hidden" },
+                                                    visible,
+                                                    p,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        this.toggle_quick_access(kind, cx);
+                                                    }),
+                                                )
+                                                .into_any_element()
+                                            } else if let Some(path_unpin) = pinned_path {
+                                                Button::new(("qa-unpin", idx))
+                                                    .with_size(Size::XSmall)
+                                                    .ghost()
+                                                    .icon(LucideIcon::X)
+                                                    .tooltip("Unpin from Quick Access")
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.unpin_folder(&path_unpin, cx);
+                                                    }))
+                                                    .into_any_element()
+                                            } else {
+                                                choice_pill(
+                                                    "qa-trash-vis",
+                                                    if visible { "Visible" } else { "Hidden" },
+                                                    visible,
+                                                    p,
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.toggle_trash_in_quick_access(cx);
+                                                    }),
+                                                )
+                                                .into_any_element()
                                             }),
-                                        ))
-                                },
-                            ))
+                                    )
+                                }),
+                            )
                         }),
                 )
                 .child(
@@ -1856,111 +2004,7 @@ fn render_settings_card(
                                 this.toggle_sidebar_p2p_row(cx);
                             }),
                         )),
-                )
-                .when(!ws.settings.pinned_folders.is_empty(), |el| {
-                    el.child(
-                        v_flex()
-                            .p_3()
-                            .gap_2()
-                            .border_t_1()
-                            .border_color(solid(p.border_subtle))
-                            .child(setting_label(
-                                "Pinned Folders",
-                                "Drag pinned folders to reorder them (you can also drag them directly inside the left sidebar).",
-                                p,
-                            ))
-                            .child(v_flex().gap_1p5().children(
-                                ws.settings.pinned_folders.iter().enumerate().map(|(idx, path)| {
-                                    let label: SharedString = path
-                                        .file_name()
-                                        .map(|n| n.to_string_lossy().into_owned())
-                                        .unwrap_or_else(|| path.display().to_string())
-                                        .into();
-                                    let path_over = path.clone();
-                                    let path_drop = path.clone();
-                                    let path_unpin = path.clone();
-                                    let drag_payload = DraggedPinnedFolder {
-                                        path: path.clone(),
-                                        label: label.clone(),
-                                    };
-                                    h_flex()
-                                        .id(("pin-set-row", idx))
-                                        .w_full()
-                                        .px_2p5()
-                                        .py_1p5()
-                                        .gap_2()
-                                        .items_center()
-                                        .justify_between()
-                                        .rounded(px(RADIUS_CONTROL))
-                                        .cursor_grab()
-                                        .bg(solid(p.bg_surface))
-                                        .border_1()
-                                        .border_color(solid(p.border_subtle))
-                                        .hover(move |s| s.border_color(solid(p.border)))
-                                        .on_drag(drag_payload, move |drag, cursor_offset, _, cx| {
-                                            cx.new(|_| SidebarDragGhost {
-                                                label: drag.label.clone(),
-                                                palette: p,
-                                                cursor_offset,
-                                            })
-                                        })
-                                        .drag_over::<DraggedPinnedFolder>(
-                                            move |style, drag, _, _| {
-                                                if drag.path != path_over {
-                                                    style
-                                                        .bg(soft_tint(p.accent_primary, 0.14))
-                                                        .border_color(solid(p.accent_primary))
-                                                } else {
-                                                    style
-                                                }
-                                            },
-                                        )
-                                        .on_drop(cx.listener(
-                                            move |this, drag: &DraggedPinnedFolder, _, cx| {
-                                                cx.stop_propagation();
-                                                this.reorder_pinned_folder(
-                                                    drag.path.clone(),
-                                                    path_drop.clone(),
-                                                    cx,
-                                                );
-                                            },
-                                        ))
-                                        .child(
-                                            h_flex()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(drag_grip_handle(p))
-                                                .child(
-                                                    Icon::new(LucideIcon::Pin)
-                                                        .xsmall()
-                                                        .text_color(solid(p.accent_primary)),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .truncate()
-                                                        .text_xs()
-                                                        .font_medium()
-                                                        .text_color(solid(p.text_primary))
-                                                        .child(label),
-                                                ),
-                                        )
-                                        .child(
-                                            Button::new(("pin-set-unpin", idx))
-                                                .with_size(Size::XSmall)
-                                                .ghost()
-                                                .icon(LucideIcon::X)
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.unpin_folder(&path_unpin, cx);
-                                                })),
-                                        )
-                                }),
-                            )),
-                    )
-                }),
+                ),
         );
 
     let search_section = v_flex()
@@ -2333,11 +2377,42 @@ fn render_settings_card(
                                         .child(format!("TExplorer v{CURRENT_VERSION}")),
                                 )
                                 .child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .text_color(solid(update_hex))
-                                        .child(update_summary),
-                                ),
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .when(update_busy, |el| {
+                                            el.child(animate_spinner(
+                                                "upd-status-spinner",
+                                                solid(update_hex),
+                                                Size::XSmall,
+                                                update_anim,
+                                            ))
+                                        })
+                                        .child(
+                                            div()
+                                                .text_size(px(13.))
+                                                .text_color(solid(update_hex))
+                                                .child(update_summary),
+                                        ),
+                                )
+                                .when_some(update_download_frac, |el, frac| {
+                                    el.child(
+                                        div()
+                                            .mt_1()
+                                            .w_full()
+                                            .max_w(px(280.))
+                                            .h(px(4.))
+                                            .rounded(px(2.))
+                                            .bg(solid(p.border_subtle))
+                                            .overflow_hidden()
+                                            .child(animate_live_progress(
+                                                div().h_full().bg(solid(p.accent_primary)),
+                                                "upd-download-bar-anim",
+                                                frac,
+                                                update_anim,
+                                            )),
+                                    )
+                                }),
                         )
                         .child(
                             h_flex()

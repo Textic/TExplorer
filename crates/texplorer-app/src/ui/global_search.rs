@@ -23,6 +23,7 @@ use crate::theme::{
     RADIUS_CONTROL, RADIUS_ROW, file_kind_visual, format_size, format_timestamp, full_hit_input,
     soft_tint, solid,
 };
+use crate::ui::motion::{animate_backdrop, animate_modal_card, animate_pulse, animate_spinner};
 use crate::ui::workspace::Workspace;
 
 /// Interactive state for the `Ctrl+K` Global Search overlay.
@@ -51,6 +52,7 @@ pub fn render_global_search_modal(
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let is_global = matches!(state.scope, SearchScope::Global);
     let has_folder_scope = state.active_folder.is_some();
     let result_count = state.results.len();
@@ -113,7 +115,7 @@ pub fn render_global_search_modal(
                 _ => {}
             }
         }))
-        .child(
+        .child(animate_backdrop(
             div()
                 .id("global-search-backdrop")
                 .absolute()
@@ -133,8 +135,10 @@ pub fn render_global_search_modal(
                         this.close_global_search(window, cx);
                     }),
                 ),
-        )
-        .child(
+            "global-search-backdrop-anim",
+            anim,
+        ))
+        .child(animate_modal_card(
             v_flex()
                 .id("global-search-card")
                 .relative()
@@ -158,11 +162,19 @@ pub fn render_global_search_modal(
                         .bg(solid(p.bg_elevated))
                         .border_b_1()
                         .border_color(solid(p.border_subtle))
-                        .child(
+                        .child(if searching {
+                            animate_spinner(
+                                "gs-search-spinner",
+                                solid(p.accent_primary),
+                                Size::Small,
+                                anim,
+                            )
+                        } else {
                             Icon::new(LucideIcon::Search)
                                 .small()
-                                .text_color(solid(p.accent_primary)),
-                        )
+                                .text_color(solid(p.accent_primary))
+                                .into_any_element()
+                        })
                         .child(
                             full_hit_input(
                                 "global-search-input-hit",
@@ -311,15 +323,28 @@ pub fn render_global_search_modal(
                                                 }),
                                         ),
                                 )
-                                .child(
+                                .child(if searching {
+                                    animate_pulse(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(13.))
+                                            .text_color(solid(p.accent_primary))
+                                            .child(status_summary),
+                                        "gs-searching-pulse",
+                                        anim,
+                                    )
+                                } else {
                                     div()
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
                                         .text_size(px(13.))
                                         .text_color(solid(p.text_muted))
-                                        .child(status_summary),
-                                ),
+                                        .child(status_summary)
+                                        .into_any_element()
+                                }),
                         )
                         .child(
                             h_flex()
@@ -454,7 +479,9 @@ pub fn render_global_search_modal(
                                 .child("↑ / ↓ Navigate   •   Enter Open   •   Shift+Enter Open in Tab   •   Esc Close"),
                         ),
                 ),
-        )
+            "global-search-card-anim",
+            anim,
+        ))
 }
 
 fn render_search_result_rows(

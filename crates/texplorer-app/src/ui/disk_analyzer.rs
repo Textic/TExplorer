@@ -20,9 +20,9 @@ use gpui_kit::{
         resizable::{resizable_panel, v_resizable},
         v_flex,
     },
-    div, fill, outline, point, prelude::*, px, relative, uniform_list,
+    div, fill, outline, point, prelude::*, px, uniform_list,
 };
-use texplorer_core::{PaneSide, SizeUnit, VolumeInfo};
+use texplorer_core::{AnimationMode, PaneSide, SizeUnit, VolumeInfo};
 use texplorer_disk::{
     DiskScanProgress, DiskScanTarget, DiskSortColumn, DiskSortSpec, DiskTree, ExtensionStat,
     NodeId, TREEMAP_LEGEND_ITEMS, TreemapLayout, VisibleRow, color_for_extension,
@@ -32,6 +32,7 @@ use crate::theme::{
     Palette, RADIUS_CONTROL, RADIUS_ROW, crisp_resize_handle_appearance, format_size,
     format_timestamp, full_hit_input, soft_tint, solid, usage_bar_color,
 };
+use crate::ui::motion::{animate_bar_reveal, animate_chevron, animate_pulse, animate_spinner};
 use crate::ui::workspace::Workspace;
 
 const ROW_HEIGHT: f32 = 28.0;
@@ -226,6 +227,7 @@ pub fn render_disk_analyzer(
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let da = &ws.disk_analyzer;
     let unit = ws.settings.size_unit;
 
@@ -235,7 +237,9 @@ pub fn render_disk_analyzer(
         .bg(p.canvas_bg())
         .overflow_hidden()
         .child(render_target_toolbar(ws, p, cx))
-        .when(da.scanning, |el| el.child(render_scan_progress_bar(ws, p, unit)))
+        .when(da.scanning, |el| {
+            el.child(render_scan_progress_bar(ws, p, unit, anim))
+        })
         .when(da.tree.is_some(), |el| el.child(render_subtab_action_bar(ws, p, cx)))
         .when_some(da.confirm_trash.clone(), |el, confirm| {
             el.child(render_trash_confirm_bar(confirm, da.trashing, p, unit, cx))
@@ -438,6 +442,7 @@ fn render_scan_progress_bar(
     ws: &Workspace,
     p: Palette,
     unit: SizeUnit,
+    anim: AnimationMode,
 ) -> impl IntoElement {
     let prog = ws.disk_analyzer.progress.as_ref();
     let engine_label = prog.map(|pr| pr.engine.label()).unwrap_or("Scanning");
@@ -474,7 +479,13 @@ fn render_scan_progress_bar(
                 .flex_shrink_0()
                 .items_center()
                 .gap_2()
-                .child(
+                .child(animate_spinner(
+                    "da-scan-spinner",
+                    solid(p.accent_primary),
+                    Size::XSmall,
+                    anim,
+                ))
+                .child(animate_pulse(
                     div()
                         .px_1p5()
                         .py_0p5()
@@ -484,7 +495,9 @@ fn render_scan_progress_bar(
                         .font_semibold()
                         .text_color(solid(p.accent_fg))
                         .child(engine_label),
-                )
+                    "da-scan-engine-pulse",
+                    anim,
+                ))
                 .child(
                     div()
                         .text_xs()
@@ -1416,8 +1429,10 @@ fn render_tree_rows(
     cx: &mut Context<Workspace>,
 ) -> Vec<impl IntoElement + use<>> {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let unit = ws.settings.size_unit;
     let da = &ws.disk_analyzer;
+    let tree_version = da.tree_version;
     let Some(tree) = &da.tree else {
         return Vec::new();
     };
@@ -1587,14 +1602,11 @@ fn render_tree_rows(
                                             this.toggle_disk_node_expand(node_id, cx);
                                         }),
                                     )
-                                    .child(
-                                        Icon::new(if row.is_expanded {
-                                            LucideIcon::ChevronDown
-                                        } else {
-                                            LucideIcon::ChevronRight
-                                        })
-                                        .xsmall(),
-                                    )
+                                    .child(animate_chevron(
+                                        ("da-tree-chev", node_id as u64),
+                                        !row.is_expanded,
+                                        anim,
+                                    ))
                                     .into_any_element()
                             } else {
                                 div().w(px(16.)).flex_shrink_0().into_any_element()
@@ -1648,12 +1660,15 @@ fn render_tree_rows(
                                     .rounded(px(2.))
                                     .bg(solid(p.bg_elevated))
                                     .overflow_hidden()
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(relative((pct / 100.0).clamp(0.0, 1.0)))
-                                            .bg(solid(bar_hex)),
-                                    ),
+                                    .child(animate_bar_reveal(
+                                        div().h_full().bg(solid(bar_hex)),
+                                        (
+                                            "da-tree-bar",
+                                            tree_version ^ (node_id as u64).rotate_left(17),
+                                        ),
+                                        (pct / 100.0).clamp(0.0, 1.0),
+                                        anim,
+                                    )),
                             )
                             .child(
                                 div()
@@ -2594,8 +2609,10 @@ fn render_extension_rows(
     cx: &mut Context<Workspace>,
 ) -> Vec<impl IntoElement + use<>> {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let unit = ws.settings.size_unit;
     let da = &ws.disk_analyzer;
+    let tree_version = da.tree_version;
 
     range
         .filter_map(|ix| {
@@ -2675,12 +2692,15 @@ fn render_extension_rows(
                                     .rounded(px(2.))
                                     .bg(solid(p.bg_elevated))
                                     .overflow_hidden()
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(relative((pct / 100.0).clamp(0.0, 1.0)))
-                                            .bg(solid(color)),
-                                    ),
+                                    .child(animate_bar_reveal(
+                                        div().h_full().bg(solid(color)),
+                                        (
+                                            "da-ext-bar",
+                                            tree_version ^ (ix as u64).rotate_left(17),
+                                        ),
+                                        (pct / 100.0).clamp(0.0, 1.0),
+                                        anim,
+                                    )),
                             )
                             .child(
                                 div()

@@ -20,6 +20,10 @@ use crate::theme::{
     Palette, RADIUS_CONTROL, RADIUS_ROW, file_kind_visual, format_size, format_timestamp,
     soft_tint, solid,
 };
+use crate::ui::motion::{
+    DURATION_MICRO, animate_backdrop, animate_fade_in, animate_modal_card, animate_pulse,
+    animate_spinner,
+};
 use crate::ui::workspace::{VideoPlaybackState, Workspace};
 
 /// Formats playback timestamps as `M:SS` or `H:MM:SS`.
@@ -46,6 +50,7 @@ pub fn render_quicklook_modal(
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let unit = ws.settings.size_unit;
     let (icon, icon_hex) = file_kind_visual(entry.kind, p);
     let name: SharedString = entry.name.clone().into();
@@ -144,14 +149,23 @@ pub fn render_quicklook_modal(
             PreviewPayload::Loading => v_flex()
                 .flex_1()
                 .size_full()
+                .gap_2()
                 .items_center()
                 .justify_center()
-                .child(
+                .child(animate_spinner(
+                    "ql-loading-spinner",
+                    solid(p.accent_primary),
+                    Size::Small,
+                    anim,
+                ))
+                .child(animate_pulse(
                     div()
                         .text_xs()
                         .text_color(solid(p.text_muted))
                         .child("Loading preview..."),
-                )
+                    "ql-loading-pulse",
+                    anim,
+                ))
                 .into_any_element(),
             // Static images AND animated GIFs / animated WebPs (pure looping animation, NO video controls).
             PreviewPayload::Image { image, .. } => div()
@@ -162,13 +176,16 @@ pub fn render_quicklook_modal(
                 .items_center()
                 .justify_center()
                 .bg(solid(p.bg_base))
-                .child(
+                .child(animate_fade_in(
                     img(image.clone())
                         .id(("ql-preview-img", ws.preview_generation))
                         .max_w_full()
                         .max_h_full()
                         .object_fit(ObjectFit::Contain),
-                )
+                    ("ql-img-fade", ws.preview_generation),
+                    DURATION_MICRO,
+                    anim,
+                ))
                 .into_any_element(),
             PreviewPayload::Pdf {
                 image,
@@ -371,7 +388,7 @@ pub fn render_quicklook_modal(
         .items_center()
         .justify_center()
         .occlude()
-        .child(
+        .child(animate_backdrop(
             div()
                 .id("quicklook-backdrop")
                 .absolute()
@@ -391,8 +408,10 @@ pub fn render_quicklook_modal(
                         this.close_quicklook(cx);
                     }),
                 ),
-        )
-        .child(
+            "quicklook-backdrop-anim",
+            anim,
+        ))
+        .child(animate_modal_card(
             v_flex()
                 .id("quicklook-card")
                 .relative()
@@ -498,7 +517,9 @@ pub fn render_quicklook_modal(
                                 .child(footer_hint),
                         ),
                 ),
-        )
+            "quicklook-card-anim",
+            anim,
+        ))
 }
 
 struct PdfViewData {

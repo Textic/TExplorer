@@ -17,6 +17,7 @@ use crate::theme::{
     solid,
 };
 use crate::ui::disk_analyzer::render_disk_analyzer;
+use crate::ui::motion::{animate_focus_bar, animate_pulse, animate_spinner};
 use crate::ui::views::{
     render_compact_view, render_details_view, render_grid_view, render_home_view, render_trash_view,
 };
@@ -31,6 +32,7 @@ pub fn render_pane(
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let Some(tab) = ws.active_tab() else {
         return v_flex().size_full().bg(p.canvas_bg()).into_any_element();
     };
@@ -269,13 +271,18 @@ pub fn render_pane(
                 }
             }),
         )
-        // Subtle 2px top accent indicator when Dual-Pane split is active
+        // Smoothly spring-interpolated 2px top accent indicator when Dual-Pane split is active
         .when(is_split, |el| {
-            el.child(div().w_full().h(px(2.)).bg(if is_active {
-                solid(p.accent_primary)
-            } else {
-                solid(p.border_subtle)
-            }))
+            el.child(animate_focus_bar(
+                match side {
+                    PaneSide::Left => "pane-focus-bar-left",
+                    PaneSide::Right => "pane-focus-bar-right",
+                },
+                is_active,
+                solid(p.accent_primary),
+                solid(p.border_subtle),
+                anim,
+            ))
         })
         // Pane Navigation Bar (40px flat strip)
         .child(
@@ -552,7 +559,33 @@ pub fn render_pane(
                     .bg(p.chrome_bg())
                     .border_t_1()
                     .border_color(p.border_cut())
-                    .child(
+                    .child(if is_loading && !has_err {
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(animate_spinner(
+                                match side {
+                                    PaneSide::Left => "pane-load-spin-left",
+                                    PaneSide::Right => "pane-load-spin-right",
+                                },
+                                solid(p.accent_primary),
+                                Size::XSmall,
+                                anim,
+                            ))
+                            .child(animate_pulse(
+                                div()
+                                    .truncate()
+                                    .text_size(px(13.))
+                                    .text_color(solid(p.text_muted))
+                                    .child(summary),
+                                match side {
+                                    PaneSide::Left => "pane-load-pulse-left",
+                                    PaneSide::Right => "pane-load-pulse-right",
+                                },
+                                anim,
+                            ))
+                            .into_any_element()
+                    } else {
                         div()
                             .truncate()
                             .text_size(px(13.))
@@ -561,8 +594,9 @@ pub fn render_pane(
                             } else {
                                 solid(p.text_muted)
                             })
-                            .child(summary),
-                    )
+                            .child(summary)
+                            .into_any_element()
+                    })
                     .when(filter_non_empty, |inner| {
                         inner.child(
                             div()

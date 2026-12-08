@@ -11,15 +11,16 @@ use gpui_kit::{
         scroll::ScrollableElement as _,
         v_flex,
     },
-    div, prelude::*, px, relative,
+    div, prelude::*, px,
 };
-use texplorer_core::{NetworkProtocol, SshAuthMode};
+use texplorer_core::{AnimationMode, NetworkProtocol, SshAuthMode};
 use texplorer_net::{IncomingP2pOffer, P2pDirection, P2pTicket, decode_ticket};
 use uuid::Uuid;
 
 use crate::theme::{
     Palette, RADIUS_CONTROL, RADIUS_ROW, format_size, full_hit_input, soft_tint, solid,
 };
+use crate::ui::motion::{animate_live_progress, animate_slide_up_fade, animate_spring_bottom};
 use crate::ui::workspace::Workspace;
 
 /// Modal form state for creating or editing a Network connection (SMB / SFTP / FTP / FTPS).
@@ -1356,7 +1357,7 @@ pub fn render_p2p_modal(
                             render_incoming_offer_card(i, offer, unit, p, cx)
                         }))
                         .children(ws.active_p2p_transfers.iter().enumerate().map(|(i, xfer)| {
-                            render_p2p_transfer_card(i, xfer, unit, p)
+                            render_p2p_transfer_card(i, xfer, unit, p, ws.animation_mode(cx))
                         })),
                 )
             },
@@ -1367,18 +1368,32 @@ pub fn render_p2p_modal(
 /// Active transfer progress bars are shown directly inside the P2P window instead.
 pub fn render_p2p_overlays(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoElement {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let unit = ws.settings.size_unit;
     let has_transfers = !ws.transfers.is_empty();
+    let bottom_px = if has_transfers { 190.0 } else { 72.0 };
 
-    v_flex()
-        .absolute()
-        .right(px(16.))
-        .bottom(if has_transfers { px(190.) } else { px(72.) })
-        .w(px(340.))
-        .gap_2()
-        .children(ws.incoming_p2p_offers.iter().enumerate().map(|(i, offer)| {
-            render_incoming_offer_card(i, offer, unit, p, cx)
-        }))
+    animate_spring_bottom(
+        div()
+            .id("p2p-overlays-slot")
+            .absolute()
+            .right(px(16.))
+            .w(px(340.))
+            .child(animate_slide_up_fade(
+                v_flex().w_full().gap_2().children(
+                    ws.incoming_p2p_offers
+                        .iter()
+                        .enumerate()
+                        .map(|(i, offer)| render_incoming_offer_card(i, offer, unit, p, cx)),
+                ),
+                "p2p-overlays-enter",
+                10.0,
+                anim,
+            )),
+        "p2p-overlays-bottom-spring",
+        bottom_px,
+        anim,
+    )
 }
 
 fn render_p2p_transfer_card(
@@ -1386,6 +1401,7 @@ fn render_p2p_transfer_card(
     xfer: &ActiveP2pTransferUi,
     unit: texplorer_core::SizeUnit,
     p: Palette,
+    anim: AnimationMode,
 ) -> impl IntoElement + use<> {
     let frac = if xfer.total_bytes > 0 {
         (xfer.bytes_transferred as f32 / xfer.total_bytes as f32).clamp(0.0, 1.0)
@@ -1479,12 +1495,12 @@ fn render_p2p_transfer_card(
                 .rounded(px(999.))
                 .bg(solid(p.border_subtle))
                 .overflow_hidden()
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative(frac))
-                        .bg(solid(p.accent_primary)),
-                ),
+                .child(animate_live_progress(
+                    div().h_full().bg(solid(p.accent_primary)),
+                    ("p2p-bar-anim", xfer.transfer_id.as_u128() as u64),
+                    frac,
+                    anim,
+                )),
         )
         .child(
             h_flex()

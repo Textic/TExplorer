@@ -6,12 +6,16 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         h_flex, v_flex,
     },
-    div, prelude::*, px, relative,
+    div, prelude::*, px,
 };
 use texplorer_ops::{ConflictPrompt, ConflictResolution, TransferStatus};
 
 use crate::theme::{
     Palette, RADIUS_CONTROL, RADIUS_ROW, format_size, format_timestamp, soft_tint, solid,
+};
+use crate::ui::motion::{
+    animate_backdrop, animate_bottom_surface, animate_live_progress, animate_modal_card,
+    animate_spinner,
 };
 use crate::ui::workspace::Workspace;
 
@@ -22,15 +26,20 @@ pub fn render_transfer_drawer(ws: &Workspace, cx: &mut Context<Workspace>) -> im
     }
 
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let unit = ws.settings.size_unit;
     let has_finished = ws.transfers.iter().any(|t| t.snapshot.status.is_terminal());
+    let has_running = ws
+        .transfers
+        .iter()
+        .any(|t| matches!(t.snapshot.status, TransferStatus::Running));
 
-    v_flex()
-        .id("transfer-queue-drawer")
-        .absolute()
-        .right(px(16.))
-        .bottom(px(34.))
-        .w(px(380.))
+    animate_bottom_surface(
+        v_flex()
+            .id("transfer-queue-drawer")
+            .absolute()
+            .right(px(16.))
+            .w(px(380.))
         .bg(solid(p.bg_surface))
         .border_1()
         .border_color(solid(p.border))
@@ -48,11 +57,24 @@ pub fn render_transfer_drawer(ws: &Workspace, cx: &mut Context<Workspace>) -> im
                 .border_b_1()
                 .border_color(solid(p.border_subtle))
                 .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_semibold()
-                        .text_color(solid(p.text_secondary))
-                        .child("TRANSFERS"),
+                    h_flex()
+                        .items_center()
+                        .gap_1p5()
+                        .when(has_running, |el| {
+                            el.child(animate_spinner(
+                                "xfer-header-spinner",
+                                solid(p.accent_primary),
+                                Size::XSmall,
+                                anim,
+                            ))
+                        })
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_semibold()
+                                .text_color(solid(p.text_secondary))
+                                .child("TRANSFERS"),
+                        ),
                 )
                 .when(has_finished, |el| {
                     el.child(
@@ -188,7 +210,12 @@ pub fn render_transfer_drawer(ws: &Workspace, cx: &mut Context<Workspace>) -> im
                         .rounded(px(2.))
                         .bg(solid(p.bg_base))
                         .overflow_hidden()
-                        .child(div().h_full().w(relative(frac)).bg(solid(bar_hex))),
+                        .child(animate_live_progress(
+                            div().h_full().bg(solid(bar_hex)),
+                            ("xfer-bar-anim", job_id.as_u128() as u64),
+                            frac,
+                            anim,
+                        )),
                 )
                 .child(
                     h_flex()
@@ -215,8 +242,11 @@ pub fn render_transfer_drawer(ws: &Workspace, cx: &mut Context<Workspace>) -> im
                             )
                         }),
                 )
-        }))
-        .into_any_element()
+        })),
+        "transfer-drawer-anim",
+        34.0,
+        anim,
+    )
 }
 
 /// Renders the interactive File Conflict Resolution modal (`Overwrite | Skip | Keep Both | Cancel`).
@@ -226,6 +256,7 @@ pub fn render_conflict_modal(
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let unit = ws.settings.size_unit;
     let apply_all = ws.conflict_apply_to_all;
 
@@ -257,7 +288,7 @@ pub fn render_conflict_modal(
         .items_center()
         .justify_center()
         .occlude()
-        .child(
+        .child(animate_backdrop(
             div()
                 .id("conflict-backdrop")
                 .absolute()
@@ -266,8 +297,10 @@ pub fn render_conflict_modal(
                 .occlude()
                 .on_scroll(|_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-        )
-        .child(
+            "conflict-backdrop-anim",
+            anim,
+        ))
+        .child(animate_modal_card(
             v_flex()
                 .id("conflict-card")
                 .relative()
@@ -434,7 +467,9 @@ pub fn render_conflict_modal(
                                 ),
                         ),
                 ),
-        )
+            "conflict-card-anim",
+            anim,
+        ))
 }
 
 fn compare_card(
