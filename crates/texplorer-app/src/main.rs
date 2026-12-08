@@ -889,6 +889,21 @@ fn main() {
                                     });
                                 }
                             }
+                            AppEvent::Command(AppCommand::SyncAnimations(mode)) => {
+                                let targets: Vec<(AnyWindowHandle, Entity<Workspace>)> = ev_windows
+                                    .borrow()
+                                    .iter()
+                                    .map(|w| (w.handle, w.workspace.clone()))
+                                    .collect();
+                                for (handle, ws) in targets {
+                                    let _ = handle.update(cx, |_, _, cx| {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.settings.animations = mode;
+                                            cx.notify();
+                                        });
+                                    });
+                                }
+                            }
                             AppEvent::Command(AppCommand::SyncTrayEnabled(enabled)) => {
                                 ev_keep_bg.store(enabled, Ordering::Release);
                                 if enabled {

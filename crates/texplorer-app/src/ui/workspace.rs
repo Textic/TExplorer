@@ -13,22 +13,24 @@ use gpui_kit::{
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
     Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, ScrollStrategy, SharedString,
     Subscription, UniformListScrollHandle, Window, WindowBounds,
+    base::PresencePhase,
     component::{
         Sizable as _, Size, StyledExt as _,
         button::{Button, ButtonVariants as _},
         h_flex,
         input::{Input, InputEvent, InputState},
-        resizable::{h_resizable, resizable_panel},
+        resizable::{ResizableState, h_resizable, resizable_panel},
         v_flex,
     },
     div, prelude::*, px,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use texplorer_core::{
-    AccentPreset, AppSession, AppSettings, ColorOverrides, ConfigLoadResult, CustomScript,
+    AccentPreset, AnimationMode, AppSession, AppSettings, ColorOverrides, ConfigLoadResult,
+    CustomScript,
     DetailsDisplayRow, FileEntry, FileKind, GroupBy, IconStyle, KnownFolder, KnownFolderKind,
-    Location, NetworkConnection, NetworkProtocol, PaneSide, ParsedNetworkUri, SavedPaneState,
-    SavedTabState, SearchScope, SidebarSection, SizeUnit, SortColumn, SortSpec, SshAuthMode,
+    Location, NetworkConnection, NetworkProtocol, PaneSide, ParsedNetworkUri, QuickAccessItem,
+    SavedPaneState, SavedTabState, SearchScope, SidebarSection, SizeUnit, SortColumn, SortSpec, SshAuthMode,
     TabModel, ThemePreset, ViewMode, VolumeInfo, WindowBackdrop, WindowGeometry, join_remote_path,
     normalize_remote_path, normalize_smb_share_path, parse_network_uri, smb_path_matches_share,
     smb_server_host, smb_share_root, sort_entries,
@@ -102,6 +104,9 @@ use crate::ui::header::render_header;
 use crate::ui::inspector::{HashInspectState, render_inspector};
 use crate::ui::modals::{
     ActiveModal, ArchivePasswordRetry, SettingsCategory, TextPromptKind, render_active_modal,
+};
+use crate::ui::motion::{
+    animate_slide_up_fade, animate_spring_bottom, resolve_mode, sample_panel_presence,
 };
 use crate::ui::network::{
     ActiveP2pTransferUi, NetworkConnectModalState, P2pModalState, P2pModalTab, render_p2p_overlays,
@@ -185,6 +190,8 @@ pub enum AppCommand {
     SyncUiScale(u16),
     /// Synchronizes Grid tile size across all open windows.
     SyncGridItemSize(u16),
+    /// Synchronizes UI animation mode across all open windows.
+    SyncAnimations(AnimationMode),
     /// Triggers a full reload of `config.toml` + `theme_file` across all open windows.
     ReloadConfigFromDisk,
     /// Forces a clean exit (bypassing hide-to-tray on `on_window_should_close`).
@@ -565,6 +572,11 @@ pub struct Workspace {
     pub context_menu: Option<ContextMenuState>,
     pub active_modal: Option<ActiveModal>,
     pub settings_category: SettingsCategory,
+    sidebar_width_px: f32,
+    inspector_width_px: f32,
+    sidebar_ever_toggled: bool,
+    inspector_ever_toggled: bool,
+    pub sidebar_sections_toggled: HashSet<SidebarSection>,
     pub backdrop_slider_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     backdrop_slider_dragging: bool,
     pub(crate) titlebar_drag_armed: bool,
@@ -816,6 +828,11 @@ impl Workspace {
             context_menu: None,
             active_modal: None,
             settings_category: SettingsCategory::Appearance,
+            sidebar_width_px: 256.0,
+            inspector_width_px: 328.0,
+            sidebar_ever_toggled: false,
+            inspector_ever_toggled: false,
+            sidebar_sections_toggled: HashSet::new(),
             backdrop_slider_bounds: Rc::new(Cell::new(None)),
             backdrop_slider_dragging: false,
             titlebar_drag_armed: false,
@@ -5541,12 +5558,14 @@ impl Workspace {
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_ever_toggled = true;
         self.settings.show_sidebar = !self.settings.show_sidebar;
         let _ = self.settings.save();
         cx.notify();
     }
 
     pub fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
+        self.inspector_ever_toggled = true;
         self.settings.show_inspector = !self.settings.show_inspector;
         let _ = self.settings.save();
         if self.settings.show_inspector {
@@ -7163,6 +7182,23 @@ impl Workspace {
         cx.notify();
     }
 
+    pub fn set_animation_mode(&mut self, mode: AnimationMode, cx: &mut Context<Self>) {
+        if self.settings.animations == mode {
+            return;
+        }
+        self.settings.animations = mode;
+        let _ = self.settings.save();
+        if let Some(bus) = cx.try_global::<AppCommandBus>() {
+            let _ = bus.tx.unbounded_send(AppCommand::SyncAnimations(mode));
+        }
+        cx.notify();
+    }
+
+    #[inline]
+    pub fn animation_mode(&self, cx: &gpui_kit::App) -> AnimationMode {
+        resolve_mode(self.settings.animations, cx)
+    }
+
     pub fn clear_custom_color_overrides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.theme_file = None;
         self.settings.colors = ColorOverrides::default();
@@ -7643,15 +7679,38 @@ impl Workspace {
         cx.notify();
     }
 
-    pub fn reorder_quick_access(
+    pub fn toggle_trash_in_quick_access(&mut self, cx: &mut Context<Self>) {
+        self.settings.show_trash_in_quick_access = !self.settings.show_trash_in_quick_access;
+        let _ = self.settings.save();
+        cx.notify();
+    }
+
+    pub fn hide_trash_in_quick_access(&mut self, cx: &mut Context<Self>) {
+        if self.settings.show_trash_in_quick_access {
+            self.settings.show_trash_in_quick_access = false;
+            let _ = self.settings.save();
+            self.set_toast_simple(
+                if cfg!(target_os = "windows") {
+                    "Removed Recycle Bin from Quick Access (restore anytime in Settings)"
+                } else {
+                    "Removed Trash from Quick Access (restore anytime in Settings)"
+                },
+                ToastKind::Info,
+                cx,
+            );
+            cx.notify();
+        }
+    }
+
+    pub fn reorder_quick_access_item(
         &mut self,
-        from: KnownFolderKind,
-        to: KnownFolderKind,
+        from: QuickAccessItem,
+        to: QuickAccessItem,
         cx: &mut Context<Self>,
     ) {
         if self
             .settings
-            .reorder_quick_access(from, to, &self.known_folders)
+            .reorder_quick_access_item(&from, &to, &self.known_folders)
         {
             let _ = self.settings.save();
             cx.notify();
@@ -7669,6 +7728,7 @@ impl Workspace {
         section: SidebarSection,
         cx: &mut Context<Self>,
     ) {
+        self.sidebar_sections_toggled.insert(section);
         self.settings.toggle_sidebar_section_collapsed(section);
         let _ = self.settings.save();
         cx.notify();
@@ -7740,18 +7800,6 @@ impl Workspace {
             }
         }
         cx.notify();
-    }
-
-    pub fn reorder_pinned_folder(
-        &mut self,
-        from: PathBuf,
-        to: PathBuf,
-        cx: &mut Context<Self>,
-    ) {
-        if self.settings.reorder_pinned_folder(&from, &to) {
-            let _ = self.settings.save();
-            cx.notify();
-        }
     }
 
     pub fn reorder_sidebar_section(
@@ -10287,6 +10335,7 @@ impl Render for Workspace {
         self.capture_window_geometry(window, Some(cx));
         self.sync_window_title(window);
         let p = self.palette();
+        let anim = self.animation_mode(cx);
         let is_split = self.active_tab().is_some_and(|t| t.model.split_enabled);
 
         let main_panes = if is_split {
@@ -10299,36 +10348,143 @@ impl Render for Workspace {
             render_pane(self, PaneSide::Left, false, cx).into_any_element()
         };
 
-        let center_and_inspector = if self.settings.show_inspector {
-            h_resizable("center-inspector-split")
+        let inspector_presence = sample_panel_presence(
+            "inspector-panel-presence",
+            self.settings.show_inspector,
+            self.inspector_ever_toggled,
+            anim,
+            window,
+            cx,
+        );
+        let sidebar_presence = sample_panel_presence(
+            "sidebar-panel-presence",
+            self.settings.show_sidebar,
+            self.sidebar_ever_toggled,
+            anim,
+            window,
+            cx,
+        );
+
+        let inspector_w = self.inspector_width_px.clamp(260.0, 500.0);
+        let center_and_inspector = match inspector_presence.phase {
+            PresencePhase::Absent => main_panes,
+            PresencePhase::Present => h_resizable("center-inspector-split")
                 .with_handle_appearance(crisp_resize_handle_appearance(p))
+                .on_resize(cx.listener(|this, state: &Entity<ResizableState>, _, cx| {
+                    if let Some(&w) = state.read(cx).sizes().get(1) {
+                        let w_px = f32::from(w);
+                        if w_px >= 200.0 {
+                            this.inspector_width_px = w_px.clamp(260.0, 500.0);
+                        }
+                    }
+                }))
                 .child(resizable_panel().child(main_panes))
                 .child(
                     resizable_panel()
-                        .size(px(328.))
+                        .size(px(inspector_w))
                         .size_range(px(260.)..px(500.))
                         .fixed()
                         .child(render_inspector(self, cx)),
                 )
-                .into_any_element()
-        } else {
-            main_panes
+                .into_any_element(),
+            PresencePhase::Entering | PresencePhase::Exiting => {
+                let t = inspector_presence.progress.clamp(0.0, 1.0);
+                let (panel_w, alpha) = if anim == AnimationMode::Full {
+                    ((inspector_w * t).max(0.0), 0.35 + 0.65 * t)
+                } else {
+                    (inspector_w, t)
+                };
+                h_flex()
+                    .size_full()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_hidden()
+                            .child(main_panes),
+                    )
+                    .child(
+                        div()
+                            .w(px(panel_w))
+                            .h_full()
+                            .flex_shrink_0()
+                            .overflow_hidden()
+                            .border_l_1()
+                            .border_color(p.border_cut())
+                            .opacity(alpha)
+                            .child(
+                                div()
+                                    .w(px(inspector_w))
+                                    .min_w(px(inspector_w))
+                                    .h_full()
+                                    .child(render_inspector(self, cx)),
+                            ),
+                    )
+                    .into_any_element()
+            }
         };
 
-        let body = if self.settings.show_sidebar {
-            h_resizable("sidebar-main-split")
+        let sidebar_w = self.sidebar_width_px.clamp(200.0, 380.0);
+        let body = match sidebar_presence.phase {
+            PresencePhase::Absent => center_and_inspector,
+            PresencePhase::Present => h_resizable("sidebar-main-split")
                 .with_handle_appearance(crisp_resize_handle_appearance(p))
+                .on_resize(cx.listener(|this, state: &Entity<ResizableState>, _, cx| {
+                    if let Some(&w) = state.read(cx).sizes().first() {
+                        let w_px = f32::from(w);
+                        if w_px >= 160.0 {
+                            this.sidebar_width_px = w_px.clamp(200.0, 380.0);
+                        }
+                    }
+                }))
                 .child(
                     resizable_panel()
-                        .size(px(256.))
+                        .size(px(sidebar_w))
                         .size_range(px(200.)..px(380.))
                         .fixed()
-                        .child(render_sidebar(self, cx)),
+                        .child(render_sidebar(self, window, cx)),
                 )
                 .child(resizable_panel().child(center_and_inspector))
-                .into_any_element()
-        } else {
-            center_and_inspector
+                .into_any_element(),
+            PresencePhase::Entering | PresencePhase::Exiting => {
+                let t = sidebar_presence.progress.clamp(0.0, 1.0);
+                let (panel_w, alpha) = if anim == AnimationMode::Full {
+                    ((sidebar_w * t).max(0.0), 0.35 + 0.65 * t)
+                } else {
+                    (sidebar_w, t)
+                };
+                h_flex()
+                    .size_full()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .w(px(panel_w))
+                            .h_full()
+                            .flex_shrink_0()
+                            .overflow_hidden()
+                            .border_r_1()
+                            .border_color(p.border_cut())
+                            .opacity(alpha)
+                            .child(
+                                div()
+                                    .w(px(sidebar_w))
+                                    .min_w(px(sidebar_w))
+                                    .h_full()
+                                    .child(render_sidebar(self, window, cx)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_hidden()
+                            .child(center_and_inspector),
+                    )
+                    .into_any_element()
+            }
         };
 
         let quicklook_entry = if self.quicklook_open {
@@ -10796,7 +10952,7 @@ impl Render for Workspace {
                         }
                     })
                     .into();
-                el.child(
+                el.child(animate_slide_up_fade(
                     h_flex()
                         .id("file-picker-bar")
                         .w_full()
@@ -10855,7 +11011,10 @@ impl Render for Workspace {
                                         })),
                                 ),
                         ),
-                )
+                    "file-picker-bar-anim",
+                    10.0,
+                    anim,
+                ))
             })
             // Bottom-right floating transfer queue drawer
             .when(has_transfers, |el| el.child(render_transfer_drawer(self, cx)))
@@ -10865,46 +11024,56 @@ impl Render for Workspace {
                     && !matches!(self.active_modal, Some(ActiveModal::P2p(_))),
                 |el| el.child(render_p2p_overlays(self, cx)),
             )
-            // Subtle bottom-right toast banner (lifted above transfer drawer when visible)
+            // Subtle bottom-right toast banner (glides smoothly when transfer drawer appears)
             .when_some(self.toast.clone(), |el, toast| {
                 let dot_hex = match toast.kind {
                     ToastKind::Info => p.status_info,
                     ToastKind::Success => p.status_success,
                     ToastKind::Error => p.status_error,
                 };
-                el.child(
-                    h_flex()
-                        .id("toast-banner")
+                let toast_bottom = if has_transfers { 16.0 } else { 34.0 };
+                el.child(animate_spring_bottom(
+                    div()
+                        .id("toast-banner-slot")
                         .absolute()
                         .right(px(16.))
-                        .bottom(if has_transfers { px(16.) } else { px(34.) })
-                        .px_3()
-                        .py_2()
-                        .gap_2()
-                        .items_center()
-                        .rounded(px(RADIUS_ROW))
-                        .cursor_pointer()
-                        .bg(solid(p.bg_elevated))
-                        .border_1()
-                        .border_color(solid(p.border))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.toast = None;
-                            cx.notify();
-                        }))
-                        .child(
-                            div()
-                                .w(px(6.))
-                                .h(px(6.))
-                                .rounded(px(999.))
-                                .bg(solid(dot_hex)),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(solid(p.text_primary))
-                                .child(toast.message),
-                        ),
-                )
+                        .child(animate_slide_up_fade(
+                            h_flex()
+                                .id(("toast-banner", toast.id))
+                                .px_3()
+                                .py_2()
+                                .gap_2()
+                                .items_center()
+                                .rounded(px(RADIUS_ROW))
+                                .cursor_pointer()
+                                .bg(solid(p.bg_elevated))
+                                .border_1()
+                                .border_color(solid(p.border))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.toast = None;
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .w(px(6.))
+                                        .h(px(6.))
+                                        .rounded(px(999.))
+                                        .bg(solid(dot_hex)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(solid(p.text_primary))
+                                        .child(toast.message),
+                                ),
+                            ("toast-enter", toast.id),
+                            10.0,
+                            anim,
+                        )),
+                    "toast-bottom-spring",
+                    toast_bottom,
+                    anim,
+                ))
             })
             // Floating context menu overlay
             .when_some(self.context_menu.clone(), |el, menu| {

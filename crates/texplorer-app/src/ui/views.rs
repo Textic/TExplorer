@@ -8,7 +8,7 @@ use gpui_kit::{
     component::{
         Icon, Sizable as _, Size, StyledExt as _, h_flex, scroll::ScrollableElement as _, v_flex,
     },
-    div, img, prelude::*, px, relative, uniform_list,
+    div, img, prelude::*, px, uniform_list,
 };
 use texplorer_core::{
     DetailsDisplayRow, EntryFlags, GridDisplayRow, GroupBy, Location, PaneSide, SortColumn,
@@ -20,6 +20,7 @@ use crate::theme::{
     format_timestamp, known_folder_icon, soft_tint, solid, usage_bar_color,
 };
 use crate::ui::context_menu::ContextMenuTarget;
+use crate::ui::motion::{DURATION_MICRO, animate_bar_reveal, animate_fade_in};
 use crate::ui::workspace::{ColumnDivider, Workspace, is_valid_internal_drop_target};
 
 pub const LIST_MARQUEE_GUTTER_PX: f32 = 44.0;
@@ -276,6 +277,7 @@ pub fn render_home_view(
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let unit = ws.settings.size_unit;
     let split_enabled = ws.active_tab().is_some_and(|t| t.model.split_enabled);
     let inner_w = (ws.estimated_pane_width(split_enabled) - 48.0).max(220.0);
@@ -559,7 +561,18 @@ pub fn render_home_view(
                                         .rounded(px(3.))
                                         .bg(solid(p.border_subtle))
                                         .overflow_hidden()
-                                        .child(div().h_full().w(relative(frac)).bg(solid(bar_hex))),
+                                        .child(animate_bar_reveal(
+                                            div().h_full().bg(solid(bar_hex)),
+                                            (
+                                                match side {
+                                                    PaneSide::Left => "home-drv-bar-l",
+                                                    PaneSide::Right => "home-drv-bar-r",
+                                                },
+                                                i,
+                                            ),
+                                            frac,
+                                            anim,
+                                        )),
                                 )
                                 .child(
                                     h_flex()
@@ -2000,6 +2013,7 @@ fn render_grid_rows(
     cx: &mut Context<Workspace>,
 ) -> Vec<gpui_kit::AnyElement> {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let unit = ws.settings.size_unit;
 
     // Collect visible entries for this range first so we can query/enqueue thumbnails cleanly.
@@ -2103,6 +2117,11 @@ fn render_grid_rows(
                         } else {
                             (thumb_box_w, thumb_box_h)
                         };
+                        let img_key = (std::sync::Arc::as_ptr(&render_img) as usize as u64)
+                            ^ (match side {
+                                PaneSide::Left => 0u64,
+                                PaneSide::Right => 1u64 << 63,
+                            });
                         div()
                             .w(px(bw))
                             .h(px(bh))
@@ -2111,11 +2130,14 @@ fn render_grid_rows(
                             .justify_center()
                             .overflow_hidden()
                             .rounded(px(RADIUS_CONTROL))
-                            .child(
+                            .child(animate_fade_in(
                                 img(render_img)
                                     .size_full()
                                     .object_fit(ObjectFit::Contain),
-                            )
+                                ("grid-thumb-fade", img_key),
+                                DURATION_MICRO,
+                                anim,
+                            ))
                             .into_any_element()
                     } else {
                         div()

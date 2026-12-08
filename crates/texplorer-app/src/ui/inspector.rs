@@ -11,7 +11,7 @@ use gpui_kit::{
     },
     div, img, prelude::*, px,
 };
-use texplorer_core::{EntryFlags, Location};
+use texplorer_core::{AnimationMode, EntryFlags, Location};
 use texplorer_platform::FileLockStatus;
 use texplorer_vfs::hash::{FileHashes, verify_hash_match};
 
@@ -20,6 +20,7 @@ use crate::theme::{
     Palette, RADIUS_CONTROL, RADIUS_ROW, file_kind_visual, format_size, format_timestamp,
     full_hit_input, soft_tint, solid,
 };
+use crate::ui::motion::{DURATION_MICRO, animate_fade_in, animate_pulse, animate_spinner};
 use crate::ui::workspace::Workspace;
 
 /// Async checksum state shown inside the right-hand Inspector.
@@ -36,6 +37,7 @@ pub enum HashInspectState {
 /// streaming SHA-256/MD5 checksums + verification, and Windows Restart Manager file-lock detection.
 pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let unit = ws.settings.size_unit;
     let active_pane = ws.active_tab().map(|t| t.model.active_pane_ref());
     let primary = active_pane.and_then(|pane| pane.primary_selected_entry()).cloned();
@@ -149,6 +151,7 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                         icon_hex,
                         unit,
                         p,
+                        anim,
                     )
                     .into_any_element()
                 } else {
@@ -430,15 +433,31 @@ fn render_lock_section(
                 .text_color(solid(p.text_muted))
                 .child("Inspect which processes hold open handles.")
                 .into_any_element(),
-            FileLockStatus::Checking => div()
-                .text_size(px(13.))
-                .text_color(solid(p.status_info))
-                .child(if cfg!(target_os = "windows") {
-                    "Querying Windows Restart Manager..."
-                } else {
-                    "Inspecting open file descriptors..."
-                })
-                .into_any_element(),
+            FileLockStatus::Checking => {
+                let anim = ws.animation_mode(cx);
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .child(animate_spinner(
+                        "insp-lock-spinner",
+                        solid(p.status_info),
+                        Size::XSmall,
+                        anim,
+                    ))
+                    .child(animate_pulse(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(solid(p.status_info))
+                            .child(if cfg!(target_os = "windows") {
+                                "Querying Windows Restart Manager..."
+                            } else {
+                                "Inspecting open file descriptors..."
+                            }),
+                        "insp-lock-pulse",
+                        anim,
+                    ))
+                    .into_any_element()
+            }
             FileLockStatus::Unlocked => h_flex()
                 .gap_1p5()
                 .items_center()
@@ -564,11 +583,27 @@ fn render_hash_section(
                 .text_color(solid(p.text_muted))
                 .child("Calculate streaming SHA-256 and MD5 digests.")
                 .into_any_element(),
-            HashInspectState::Computing => div()
-                .text_size(px(13.))
-                .text_color(solid(p.status_info))
-                .child("Computing SHA-256 & MD5...")
-                .into_any_element(),
+            HashInspectState::Computing => {
+                let anim = ws.animation_mode(cx);
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .child(animate_spinner(
+                        "insp-hash-spinner",
+                        solid(p.status_info),
+                        Size::XSmall,
+                        anim,
+                    ))
+                    .child(animate_pulse(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(solid(p.status_info))
+                            .child("Computing SHA-256 & MD5..."),
+                        "insp-hash-pulse",
+                        anim,
+                    ))
+                    .into_any_element()
+            }
             HashInspectState::Error(err) => div()
                 .text_size(px(13.))
                 .text_color(solid(p.status_error))
@@ -699,8 +734,30 @@ fn render_inline_preview(
     fallback_hex: u32,
     unit: texplorer_core::SizeUnit,
     p: Palette,
+    anim: AnimationMode,
 ) -> impl IntoElement {
     match payload {
+        PreviewPayload::Loading => v_flex()
+            .w_full()
+            .h(px(120.))
+            .gap_2()
+            .items_center()
+            .justify_center()
+            .child(animate_spinner(
+                "insp-preview-spinner",
+                solid(p.accent_primary),
+                Size::Small,
+                anim,
+            ))
+            .child(animate_pulse(
+                div()
+                    .text_xs()
+                    .text_color(solid(p.text_muted))
+                    .child("Loading preview..."),
+                "insp-preview-loading-pulse",
+                anim,
+            ))
+            .into_any_element(),
         PreviewPayload::Image {
             image,
             orig_width,
@@ -718,13 +775,16 @@ fn render_inline_preview(
                     .items_center()
                     .justify_center()
                     .overflow_hidden()
-                    .child(
+                    .child(animate_fade_in(
                         img(image.clone())
                             .id(("insp-preview-img", preview_gen))
                             .max_w_full()
                             .max_h_full()
                             .object_fit(ObjectFit::Contain),
-                    ),
+                        ("insp-preview-img-fade", preview_gen),
+                        DURATION_MICRO,
+                        anim,
+                    )),
             )
             .child(
                 div()
@@ -753,13 +813,16 @@ fn render_inline_preview(
                     .items_center()
                     .justify_center()
                     .overflow_hidden()
-                    .child(
+                    .child(animate_fade_in(
                         img(image.clone())
                             .id(("insp-preview-pdf", preview_gen))
                             .max_w_full()
                             .max_h_full()
                             .object_fit(ObjectFit::Contain),
-                    ),
+                        ("insp-preview-pdf-fade", preview_gen),
+                        DURATION_MICRO,
+                        anim,
+                    )),
             )
             .child(
                 div()
@@ -778,12 +841,15 @@ fn render_inline_preview(
             .flex()
             .items_center()
             .justify_center()
-            .child(
+            .child(animate_fade_in(
                 img(image.clone())
                     .w(px(128.))
                     .h(px(128.))
                     .object_fit(ObjectFit::Contain),
-            )
+                ("insp-preview-shell-fade", preview_gen),
+                DURATION_MICRO,
+                anim,
+            ))
             .into_any_element(),
         PreviewPayload::Code { lines, .. } => v_flex()
             .w_full()

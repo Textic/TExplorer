@@ -18,6 +18,7 @@ use texplorer_core::PaneSide;
 use texplorer_ops::{BulkRenamePreviewRow, BulkRenameSpec, RenameCasing};
 
 use crate::theme::{RADIUS_CONTROL, RADIUS_ROW, full_hit_input, soft_tint, solid};
+use crate::ui::motion::{animate_backdrop, animate_modal_card};
 use crate::ui::workspace::Workspace;
 
 /// Interactive state for the `Ctrl+Shift+R` Bulk Rename modal.
@@ -41,6 +42,7 @@ pub fn render_bulk_rename_modal(
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let total = state.preview_rows.len();
     let changed_count = state.preview_rows.iter().filter(|r| r.changed).count();
     let conflict_count = state
@@ -79,7 +81,7 @@ pub fn render_bulk_rename_modal(
                 cx.stop_propagation();
             }
         }))
-        .child(
+        .child(animate_backdrop(
             div()
                 .id("bulk-rename-backdrop")
                 .absolute()
@@ -99,8 +101,10 @@ pub fn render_bulk_rename_modal(
                         this.close_bulk_rename(window, cx);
                     }),
                 ),
-        )
-        .child(
+            "bulk-rename-backdrop-anim",
+            anim,
+        ))
+        .child(animate_modal_card(
             v_flex()
                 .id("bulk-rename-card")
                 .relative()
@@ -387,7 +391,9 @@ pub fn render_bulk_rename_modal(
                                 ),
                         ),
                 ),
-        )
+            "bulk-rename-card-anim",
+            anim,
+        ))
 }
 
 fn render_preview_rows(ws: &Workspace, range: Range<usize>) -> Vec<gpui_kit::AnyElement> {

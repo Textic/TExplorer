@@ -315,6 +315,80 @@ impl SizeUnit {
     }
 }
 
+/// Controls UI motion intensity across overlays, drawers, panels, progress bars, and micro-interactions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AnimationMode {
+    /// Crisp, fast springs, fades, and loading indicators (default).
+    #[default]
+    Full,
+    /// Subtle opacity fades only — disables spatial slides, width transitions, and looping pulses.
+    Reduced,
+    /// Zero UI transitions — every state updates instantaneously.
+    Off,
+}
+
+impl AnimationMode {
+    pub const ALL: [Self; 3] = [Self::Full, Self::Reduced, Self::Off];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Full => "Full",
+            Self::Reduced => "Reduced",
+            Self::Off => "Off",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Full => "Fast, crisp springs and micro-transitions across panels, overlays, and progress bars.",
+            Self::Reduced => "Subtle opacity fades only; disables sliding panels and continuous motion.",
+            Self::Off => "Instant state updates with all UI animations disabled.",
+        }
+    }
+
+    pub fn as_toml_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Reduced => "reduced",
+            Self::Off => "off",
+        }
+    }
+}
+
+impl Serialize for AnimationMode {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_toml_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for AnimationMode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct AnimationModeVisitor;
+        impl<'de> serde::de::Visitor<'de> for AnimationModeVisitor {
+            type Value = AnimationMode;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("one of \"full\", \"reduced\", \"off\", or a boolean")
+            }
+            fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(if v {
+                    AnimationMode::Full
+                } else {
+                    AnimationMode::Off
+                })
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                match v.trim().to_ascii_lowercase().as_str() {
+                    "full" | "on" | "enabled" | "true" | "normal" => Ok(AnimationMode::Full),
+                    "reduced" | "subtle" | "minimal" | "fade" => Ok(AnimationMode::Reduced),
+                    "off" | "none" | "disabled" | "false" => Ok(AnimationMode::Off),
+                    other => Err(E::unknown_variant(other, &["full", "reduced", "off"])),
+                }
+            }
+        }
+        deserializer.deserialize_any(AnimationModeVisitor)
+    }
+}
+
 /// File and folder icon rendering mode across file lists, Grid view, Global Search, and Inspector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum IconStyle {
@@ -365,6 +439,8 @@ impl IconStyle {
 #[serde(rename_all = "snake_case")]
 pub enum SidebarSection {
     QuickAccess,
+    /// Legacy standalone Pinned category kept solely for backward-compatible TOML deserialization;
+    /// pinned folders are now rendered directly inside [`SidebarSection::QuickAccess`].
     Pinned,
     Drives,
     Network,
@@ -373,9 +449,8 @@ pub enum SidebarSection {
 
 impl SidebarSection {
     /// Default vertical order for left sidebar categories.
-    pub const DEFAULT_ORDER: [Self; 5] = [
+    pub const DEFAULT_ORDER: [Self; 4] = [
         Self::QuickAccess,
-        Self::Pinned,
         Self::Drives,
         Self::Network,
         Self::LinuxWsl,
@@ -412,6 +487,111 @@ impl SidebarSection {
     }
 }
 
+/// Unified identifier for any reorderable item inside the Quick Access sidebar section:
+/// standard OS folders, user-pinned folders, or Recycle Bin / Trash.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum QuickAccessItem {
+    Known(KnownFolderKind),
+    Pinned(PathBuf),
+    Trash,
+}
+
+impl QuickAccessItem {
+    /// Compares two Quick Access entries (case-insensitive for `Pinned` paths on Windows).
+    pub fn matches(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Known(a), Self::Known(b)) => a == b,
+            (Self::Trash, Self::Trash) => true,
+            (Self::Pinned(a), Self::Pinned(b)) => paths_match(a, b),
+            _ => false,
+        }
+    }
+
+    /// Serializes this entry as a compact human-readable token for `config.toml`.
+    pub fn to_toml_token(&self) -> String {
+        match self {
+            Self::Known(kind) => {
+                let tag = match kind {
+                    KnownFolderKind::Desktop => "desktop",
+                    KnownFolderKind::Downloads => "downloads",
+                    KnownFolderKind::Documents => "documents",
+                    KnownFolderKind::Pictures => "pictures",
+                    KnownFolderKind::Music => "music",
+                    KnownFolderKind::Videos => "videos",
+                    KnownFolderKind::UserHome => "user_home",
+                };
+                format!("known:{tag}")
+            }
+            Self::Pinned(path) => format!("pinned:{}", path.to_string_lossy()),
+            Self::Trash => "trash".to_string(),
+        }
+    }
+
+    /// Parses a Quick Access token from `config.toml` (accepts `"known:desktop"`, `"desktop"`,
+    /// `"pinned:..."`, `"trash"`, and `"recycle_bin"`).
+    pub fn from_toml_token(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if trimmed.eq_ignore_ascii_case("trash")
+            || trimmed.eq_ignore_ascii_case("recycle_bin")
+            || trimmed.eq_ignore_ascii_case("recyclebin")
+        {
+            return Some(Self::Trash);
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("pinned:")
+            .or_else(|| trimmed.strip_prefix("Pinned:"))
+        {
+            let p = rest.trim();
+            return (!p.is_empty()).then(|| Self::Pinned(PathBuf::from(p)));
+        }
+        let known_name = trimmed
+            .strip_prefix("known:")
+            .or_else(|| trimmed.strip_prefix("Known:"))
+            .unwrap_or(trimmed);
+        let kind = match known_name.trim().to_ascii_lowercase().as_str() {
+            "desktop" => KnownFolderKind::Desktop,
+            "downloads" => KnownFolderKind::Downloads,
+            "documents" => KnownFolderKind::Documents,
+            "pictures" => KnownFolderKind::Pictures,
+            "music" => KnownFolderKind::Music,
+            "videos" => KnownFolderKind::Videos,
+            "user_home" | "userhome" | "home" => KnownFolderKind::UserHome,
+            _ => return None,
+        };
+        Some(Self::Known(kind))
+    }
+}
+
+impl Serialize for QuickAccessItem {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_toml_token())
+    }
+}
+
+impl<'de> Deserialize<'de> for QuickAccessItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Self::from_toml_token(&raw).ok_or_else(|| {
+            serde::de::Error::custom(format!("invalid quick_access_items token \"{raw}\""))
+        })
+    }
+}
+
+fn paths_match(a: &Path, b: &Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        a.to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        a == b
+    }
+}
+
 /// Persistent user configuration for TExplorer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -430,6 +610,7 @@ pub struct AppSettings {
     pub mono_font_size_px: u8,
     pub ui_scale_pct: u16,
     pub grid_item_size: u16,
+    pub animations: AnimationMode,
     pub radius: u8,
     pub row_radius: u8,
     pub size_unit: SizeUnit,
@@ -441,6 +622,7 @@ pub struct AppSettings {
     pub show_file_extensions: bool,
     pub show_sidebar: bool,
     pub show_inspector: bool,
+    pub show_trash_in_quick_access: bool,
     pub calculate_folder_sizes: bool,
     pub use_mft_service: bool,
     pub auto_check_updates: bool,
@@ -456,6 +638,7 @@ pub struct AppSettings {
     pub hidden_sidebar_sections: Vec<SidebarSection>,
     pub collapsed_sidebar_sections: Vec<SidebarSection>,
     pub quick_access_order: Vec<KnownFolderKind>,
+    pub quick_access_items: Vec<QuickAccessItem>,
     pub hidden_quick_access: Vec<KnownFolderKind>,
     pub pinned_folders: Vec<PathBuf>,
     pub network_connections: Vec<NetworkConnection>,
@@ -488,6 +671,7 @@ impl Default for AppSettings {
             mono_font_size_px: 13,
             ui_scale_pct: 100,
             grid_item_size: 116,
+            animations: AnimationMode::Full,
             radius: 4,
             row_radius: 6,
             size_unit: SizeUnit::Binary,
@@ -499,6 +683,7 @@ impl Default for AppSettings {
             show_file_extensions: true,
             show_sidebar: true,
             show_inspector: false,
+            show_trash_in_quick_access: true,
             calculate_folder_sizes: true,
             use_mft_service: true,
             auto_check_updates: true,
@@ -514,6 +699,7 @@ impl Default for AppSettings {
             hidden_sidebar_sections: Vec::new(),
             collapsed_sidebar_sections: Vec::new(),
             quick_access_order: Vec::new(),
+            quick_access_items: Vec::new(),
             hidden_quick_access: Vec::new(),
             pinned_folders: Vec::new(),
             network_connections: Vec::new(),
@@ -733,19 +919,37 @@ impl AppSettings {
         write_result.map_err(|e| format!("Failed to write config.toml: {e}"))
     }
 
-    /// Pins a folder to the sidebar if not already present.
+    /// Pins a folder to Quick Access if not already present.
     pub fn pin_folder(&mut self, path: PathBuf) -> bool {
-        if self.pinned_folders.iter().any(|p| p == &path) {
+        if self.pinned_folders.iter().any(|p| paths_match(p, &path)) {
             return false;
         }
-        self.pinned_folders.push(path);
+        self.pinned_folders.push(path.clone());
+        if !self.quick_access_items.is_empty() {
+            let item = QuickAccessItem::Pinned(path);
+            if !self.quick_access_items.iter().any(|it| it.matches(&item)) {
+                // Insert right before Trash if Trash is currently last, otherwise append.
+                if self
+                    .quick_access_items
+                    .last()
+                    .is_some_and(|last| matches!(last, QuickAccessItem::Trash))
+                {
+                    let pos = self.quick_access_items.len() - 1;
+                    self.quick_access_items.insert(pos, item);
+                } else {
+                    self.quick_access_items.push(item);
+                }
+            }
+        }
         true
     }
 
-    /// Removes a pinned folder from the sidebar.
+    /// Removes a pinned folder from Quick Access.
     pub fn unpin_folder(&mut self, path: &std::path::Path) -> bool {
         let before = self.pinned_folders.len();
-        self.pinned_folders.retain(|p| p != path);
+        self.pinned_folders.retain(|p| !paths_match(p, path));
+        self.quick_access_items
+            .retain(|it| !matches!(it, QuickAccessItem::Pinned(p) if paths_match(p, path)));
         self.pinned_folders.len() != before
     }
 
@@ -842,31 +1046,128 @@ impl AppSettings {
         true
     }
 
+    /// Returns the unified ordered list of Quick Access items (system folders, pinned folders,
+    /// and Recycle Bin / Trash) preserving any user drag-and-drop interleaving.
+    pub fn ordered_quick_access_items(
+        &self,
+        available: &[KnownFolder],
+        include_hidden: bool,
+    ) -> Vec<QuickAccessItem> {
+        let mut defaults = Vec::with_capacity(available.len() + self.pinned_folders.len() + 1);
+        for folder in self.ordered_quick_access(available) {
+            if include_hidden || self.is_quick_access_visible(folder.kind) {
+                defaults.push(QuickAccessItem::Known(folder.kind));
+            }
+        }
+        for path in &self.pinned_folders {
+            let item = QuickAccessItem::Pinned(path.clone());
+            if !defaults.iter().any(|existing| existing.matches(&item)) {
+                defaults.push(item);
+            }
+        }
+        if include_hidden || self.show_trash_in_quick_access {
+            defaults.push(QuickAccessItem::Trash);
+        }
+
+        if self.quick_access_items.is_empty() {
+            return defaults;
+        }
+
+        let mut out = Vec::with_capacity(defaults.len());
+        for configured in &self.quick_access_items {
+            if let Some(canonical) = defaults.iter().find(|d| d.matches(configured))
+                && !out.iter().any(|existing: &QuickAccessItem| existing.matches(canonical))
+            {
+                out.push(canonical.clone());
+            }
+        }
+        for item in defaults {
+            if !out.iter().any(|existing| existing.matches(&item)) {
+                out.push(item);
+            }
+        }
+        out
+    }
+
+    /// Reorders any Quick Access item (known folder, pinned folder, or Trash) by dragging
+    /// `from` onto `to`, allowing full interleaving across all Quick Access entries.
+    pub fn reorder_quick_access_item(
+        &mut self,
+        from: &QuickAccessItem,
+        to: &QuickAccessItem,
+        available: &[KnownFolder],
+    ) -> bool {
+        if from.matches(to) {
+            return false;
+        }
+        let mut order = self.ordered_quick_access_items(available, true);
+        let (Some(from_idx), Some(to_idx)) = (
+            order.iter().position(|it| it.matches(from)),
+            order.iter().position(|it| it.matches(to)),
+        ) else {
+            return false;
+        };
+        let item = order.remove(from_idx);
+        order.insert(to_idx, item);
+
+        // Keep legacy `quick_access_order` and `pinned_folders` aligned with the unified order
+        // so Home view Quick Access cards and older config readers stay consistent.
+        self.quick_access_order = order
+            .iter()
+            .filter_map(|it| match it {
+                QuickAccessItem::Known(k) => Some(*k),
+                _ => None,
+            })
+            .collect();
+        self.pinned_folders = order
+            .iter()
+            .filter_map(|it| match it {
+                QuickAccessItem::Pinned(p) => Some(p.clone()),
+                _ => None,
+            })
+            .collect();
+        self.quick_access_items = order;
+        true
+    }
+
     /// Returns `true` when Quick Access folder order or visibility differs from defaults.
     pub fn has_custom_quick_access(&self, available: &[KnownFolder]) -> bool {
-        if !self.hidden_quick_access.is_empty() {
+        if !self.hidden_quick_access.is_empty() || !self.show_trash_in_quick_access {
             return true;
         }
-        let default_kinds: Vec<KnownFolderKind> = available.iter().map(|f| f.kind).collect();
-        let current_kinds: Vec<KnownFolderKind> = self
-            .ordered_quick_access(available)
-            .into_iter()
-            .map(|f| f.kind)
-            .collect();
-        current_kinds != default_kinds
+        let mut default_items = Vec::with_capacity(available.len() + self.pinned_folders.len() + 1);
+        for f in available {
+            default_items.push(QuickAccessItem::Known(f.kind));
+        }
+        for p in &self.pinned_folders {
+            default_items.push(QuickAccessItem::Pinned(p.clone()));
+        }
+        default_items.push(QuickAccessItem::Trash);
+        let current_items = self.ordered_quick_access_items(available, true);
+        current_items.len() != default_items.len()
+            || current_items
+                .iter()
+                .zip(default_items.iter())
+                .any(|(a, b)| !a.matches(b))
     }
 
     /// Restores default Quick Access folder ordering and visibility.
     pub fn reset_quick_access(&mut self) {
         self.quick_access_order.clear();
+        self.quick_access_items.clear();
         self.hidden_quick_access.clear();
+        self.show_trash_in_quick_access = true;
     }
 
-    /// Returns all sidebar sections deduplicated in the user's configured order,
-    /// appending any newly introduced sections in their default relative order.
+    /// Returns all active sidebar sections deduplicated in the user's configured order,
+    /// skipping the legacy standalone `Pinned` category (now unified inside `QuickAccess`)
+    /// and appending any newly introduced sections in their default relative order.
     pub fn normalized_sidebar_order(&self) -> Vec<SidebarSection> {
         let mut out = Vec::with_capacity(SidebarSection::DEFAULT_ORDER.len());
         for &sec in &self.sidebar_section_order {
+            if sec == SidebarSection::Pinned {
+                continue;
+            }
             if !out.contains(&sec) {
                 out.push(sec);
             }
@@ -951,7 +1252,10 @@ impl AppSettings {
     /// Returns `true` when sidebar section order or visibility differs from defaults.
     pub fn has_custom_sidebar_sections(&self) -> bool {
         self.normalized_sidebar_order().as_slice() != SidebarSection::DEFAULT_ORDER
-            || !self.hidden_sidebar_sections.is_empty()
+            || self
+                .hidden_sidebar_sections
+                .iter()
+                .any(|s| *s != SidebarSection::Pinned)
     }
 
     /// Restores default sidebar section ordering and visibility.
@@ -1021,16 +1325,19 @@ mod tests {
     #[test]
     fn sidebar_sections_reorder_hide_collapse_and_normalize() {
         let mut s = AppSettings {
-            sidebar_section_order: vec![SidebarSection::Drives, SidebarSection::Drives],
+            sidebar_section_order: vec![
+                SidebarSection::Drives,
+                SidebarSection::Pinned,
+                SidebarSection::Drives,
+            ],
             ..Default::default()
         };
-        // Normalizing deduplicates and appends missing sections in default order.
+        // Normalizing deduplicates, filters legacy Pinned, and appends missing sections in default order.
         assert_eq!(
             s.normalized_sidebar_order(),
             vec![
                 SidebarSection::Drives,
                 SidebarSection::QuickAccess,
-                SidebarSection::Pinned,
                 SidebarSection::Network,
                 SidebarSection::LinuxWsl,
             ]
@@ -1115,6 +1422,37 @@ mod tests {
 
         s.reset_quick_access();
         assert!(!s.has_custom_quick_access(&available));
+
+        // Unified Quick Access ordering allows interleaving Pinned folders and Trash freely.
+        let projects = PathBuf::from(r"C:\Projects");
+        assert!(s.pin_folder(projects.clone()));
+        assert!(s.reorder_quick_access_item(
+            &QuickAccessItem::Pinned(projects.clone()),
+            &QuickAccessItem::Known(KnownFolderKind::Documents),
+            &available,
+        ));
+        assert!(s.reorder_quick_access_item(
+            &QuickAccessItem::Trash,
+            &QuickAccessItem::Known(KnownFolderKind::Downloads),
+            &available,
+        ));
+        assert_eq!(
+            s.ordered_quick_access_items(&available, false),
+            vec![
+                QuickAccessItem::Known(KnownFolderKind::Desktop),
+                QuickAccessItem::Trash,
+                QuickAccessItem::Known(KnownFolderKind::Downloads),
+                QuickAccessItem::Pinned(projects.clone()),
+                QuickAccessItem::Known(KnownFolderKind::Documents),
+            ]
+        );
+        assert!(s.has_custom_quick_access(&available));
+        assert!(s.unpin_folder(&projects));
+        assert!(
+            !s.ordered_quick_access_items(&available, true)
+                .iter()
+                .any(|it| matches!(it, QuickAccessItem::Pinned(_)))
+        );
     }
 
     #[test]

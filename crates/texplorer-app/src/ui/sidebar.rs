@@ -10,10 +10,10 @@ use gpui_kit::{
         scroll::ScrollableElement as _,
         v_flex,
     },
-    div, prelude::*, px, relative,
+    div, prelude::*, px,
 };
 use texplorer_core::{
-    KnownFolderKind, Location, NetworkConnection, NetworkProtocol, SidebarSection,
+    AnimationMode, Location, NetworkConnection, NetworkProtocol, QuickAccessItem, SidebarSection,
     smb_path_matches_share,
 };
 
@@ -22,6 +22,9 @@ use crate::theme::{
     usage_bar_color,
 };
 use crate::ui::context_menu::ContextMenuTarget;
+use crate::ui::motion::{
+    animate_chevron, animate_live_progress, sample_panel_presence, wrap_collapsible_body,
+};
 use crate::ui::workspace::Workspace;
 
 /// Drag payload for reordering sidebar categories (in both the sidebar and Settings).
@@ -31,17 +34,11 @@ pub struct DraggedSidebarSection {
     pub label: SharedString,
 }
 
-/// Drag payload for reordering Quick Access folders (in both the sidebar and Settings).
+/// Unified drag payload for reordering any item inside Quick Access
+/// (standard OS folders, pinned folders, and Recycle Bin / Trash) in both the sidebar and Settings.
 #[derive(Clone)]
 pub struct DraggedQuickAccessItem {
-    pub kind: KnownFolderKind,
-    pub label: SharedString,
-}
-
-/// Drag payload for reordering Pinned folders (in both the sidebar and Settings).
-#[derive(Clone)]
-pub struct DraggedPinnedFolder {
-    pub path: PathBuf,
+    pub item: QuickAccessItem,
     pub label: SharedString,
 }
 
@@ -74,22 +71,29 @@ impl Render for SidebarDragGhost {
 }
 
 /// Renders the flat left navigation rail containing Home and customizable, collapsible,
-/// drag-reorderable sections (Quick Access, Pinned folders, Drives, and Linux/WSL).
-pub fn render_sidebar(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoElement {
+/// drag-reorderable sections (Quick Access including Pinned & Trash, Drives, Network, and Linux/WSL).
+pub fn render_sidebar(
+    ws: &Workspace,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let current_loc = ws
         .active_tab()
         .map(|t| t.model.active_pane_ref().location.clone())
         .unwrap_or(Location::Home);
 
     let is_home = current_loc == Location::Home;
-    let is_trash = current_loc == Location::Trash;
-    let visible_quick_access: Vec<_> = ws
+    let quick_access_items = ws
         .settings
-        .ordered_quick_access(&ws.known_folders)
-        .into_iter()
-        .filter(|f| ws.settings.is_quick_access_visible(f.kind))
-        .collect();
+        .ordered_quick_access_items(&ws.known_folders, false);
+    let has_extra_gtk = ws.settings.sync_gtk_bookmarks
+        && ws
+            .gtk_bookmarks
+            .iter()
+            .any(|(_, bp)| !ws.settings.pinned_folders.contains(bp));
+    let has_quick_access_items = !quick_access_items.is_empty() || has_extra_gtk;
 
     let ordered_sections: Vec<AnyElement> = ws
         .settings
@@ -98,42 +102,71 @@ pub fn render_sidebar(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoE
         .filter(|&section| ws.settings.is_sidebar_section_visible(section))
         .filter_map(|section| {
             let collapsed = ws.settings.is_sidebar_section_collapsed(section);
+            let ever_toggled = ws.sidebar_sections_toggled.contains(&section);
             match section {
                 SidebarSection::QuickAccess => {
-                    if visible_quick_access.is_empty() {
+                    if !has_quick_access_items {
                         return None;
                     }
                     Some(
                         render_quick_access_section(
-                            &visible_quick_access,
+                            ws,
+                            &quick_access_items,
                             &current_loc,
                             collapsed,
+                            ever_toggled,
+                            anim,
                             p,
+                            window,
                             cx,
                         )
                         .into_any_element(),
                     )
                 }
-                SidebarSection::Pinned => {
-                    if ws.settings.pinned_folders.is_empty() {
-                        return None;
-                    }
-                    Some(
-                        render_pinned_section(ws, &current_loc, collapsed, p, cx)
-                            .into_any_element(),
-                    )
-                }
+                SidebarSection::Pinned => None,
                 SidebarSection::Drives => Some(
-                    render_drives_section(ws, &current_loc, collapsed, p, cx).into_any_element(),
+                    render_drives_section(
+                        ws,
+                        &current_loc,
+                        collapsed,
+                        ever_toggled,
+                        anim,
+                        p,
+                        window,
+                        cx,
+                    )
+                    .into_any_element(),
                 ),
                 SidebarSection::Network => Some(
-                    render_network_section(ws, &current_loc, collapsed, p, cx).into_any_element(),
+                    render_network_section(
+                        ws,
+                        &current_loc,
+                        collapsed,
+                        ever_toggled,
+                        anim,
+                        p,
+                        window,
+                        cx,
+                    )
+                    .into_any_element(),
                 ),
                 SidebarSection::LinuxWsl => {
                     if ws.wsl_distros.is_empty() {
                         return None;
                     }
-                    Some(render_wsl_section(ws, &current_loc, collapsed, p, cx).into_any_element())
+                    Some(
+                        render_wsl_section(
+                            ws,
+                            &current_loc,
+                            collapsed,
+                            ever_toggled,
+                            anim,
+                            p,
+                            window,
+                            cx,
+                        )
+                        .into_any_element(),
+                    )
                 }
             }
         })
@@ -201,215 +234,453 @@ pub fn render_sidebar(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoE
                                 .child("Home"),
                         ),
                 )
-                // Trash / Recycle Bin shortcut
-                .child(
-                    div()
-                        .id("sb-trash")
-                        .w_full()
-                        .h(px(34.))
-                        .px_2p5()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .rounded(px(RADIUS_CONTROL))
-                        .cursor_pointer()
-                        .bg(if is_trash {
-                            p.card_hover_bg()
-                        } else {
-                            gpui_kit::transparent_black()
-                        })
-                        .border_1()
-                        .border_color(if is_trash {
-                            p.border_cut()
-                        } else {
-                            gpui_kit::transparent_black()
-                        })
-                        .hover(move |s| s.bg(p.hover_bg()))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.navigate_active_pane(Location::Trash, window, cx);
-                        }))
-                        .child(Icon::new(LucideIcon::Trash).xsmall().text_color(
-                            if is_trash {
-                                solid(p.accent_primary)
-                            } else {
-                                solid(p.text_secondary)
-                            },
-                        ))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_semibold()
-                                .text_color(solid(p.text_primary))
-                                .child(if cfg!(target_os = "windows") {
-                                    "Recycle Bin"
-                                } else {
-                                    "Trash"
-                                }),
-                        ),
-                )
                 .children(ordered_sections),
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_quick_access_section(
-    visible_quick_access: &[texplorer_core::KnownFolder],
+    ws: &Workspace,
+    quick_access_items: &[QuickAccessItem],
     current_loc: &Location,
     collapsed: bool,
+    ever_toggled: bool,
+    anim: AnimationMode,
     p: Palette,
+    window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
+    let sample = sample_panel_presence("sb-body-qa", !collapsed, ever_toggled, anim, window, cx);
     v_flex()
         .gap_0p5()
         .child(collapsible_section_header(
             "sb-sec-quick-access",
             SidebarSection::QuickAccess,
             collapsed,
+            anim,
             p,
             None,
             cx,
         ))
-        .when(!collapsed, |el| {
-            el.children(visible_quick_access.iter().enumerate().map(|(i, folder)| {
-                let target = Location::local(&folder.path);
-                let active = *current_loc == target;
-                let kind = folder.kind;
-                let path_click = folder.path.clone();
-                let path_mid = folder.path.clone();
-                let folder_ctx = folder.clone();
-                let icon = known_folder_icon(kind);
-                let label: SharedString = folder.name.clone().into();
-                let drag_payload = DraggedQuickAccessItem {
-                    kind,
-                    label: label.clone(),
-                };
+        .when(sample.should_render(), |el| {
+            let body = v_flex()
+                .gap_0p5()
+                .children(quick_access_items.iter().enumerate().filter_map(|(i, item)| {
+                    match item {
+                        QuickAccessItem::Known(kind) => {
+                            let folder = ws.known_folders.iter().find(|f| f.kind == *kind)?;
+                            let target = Location::local(&folder.path);
+                            let active = *current_loc == target;
+                            let path_click = folder.path.clone();
+                            let path_mid = folder.path.clone();
+                            let folder_ctx = folder.clone();
+                            let icon = known_folder_icon(*kind);
+                            let label: SharedString = folder.name.clone().into();
+                            let item_over = item.clone();
+                            let item_drop = item.clone();
+                            let drag_payload = DraggedQuickAccessItem {
+                                item: item.clone(),
+                                label: label.clone(),
+                            };
 
-                h_flex()
-                    .id(("sb-known", i))
-                    .w_full()
-                    .h(px(32.))
-                    .px_2p5()
-                    .gap_2()
-                    .items_center()
-                    .rounded(px(RADIUS_CONTROL))
-                    .cursor_pointer()
-                    .bg(if active {
-                        solid(p.bg_elevated)
-                    } else {
-                        gpui_kit::transparent_black()
-                    })
-                    .hover(move |s| s.bg(p.hover_bg()))
-                    .on_drag(drag_payload, move |drag, cursor_offset, _, cx| {
-                        cx.new(|_| SidebarDragGhost {
-                            label: drag.label.clone(),
-                            palette: p,
-                            cursor_offset,
-                        })
-                    })
-                    .drag_over::<DraggedQuickAccessItem>(move |style, drag, _, _| {
-                        if drag.kind != kind {
-                            style
-                                .bg(soft_tint(p.accent_primary, 0.16))
-                                .border_t_2()
-                                .border_color(solid(p.accent_primary))
-                        } else {
-                            style
+                            Some(
+                                h_flex()
+                                    .id(("sb-qa-item", i))
+                                    .w_full()
+                                    .h(px(32.))
+                                    .px_2p5()
+                                    .gap_2()
+                                    .items_center()
+                                    .rounded(px(RADIUS_CONTROL))
+                                    .cursor_pointer()
+                                    .bg(if active {
+                                        solid(p.bg_elevated)
+                                    } else {
+                                        gpui_kit::transparent_black()
+                                    })
+                                    .hover(move |s| s.bg(p.hover_bg()))
+                                    .on_drag(drag_payload, move |drag, cursor_offset, _, cx| {
+                                        cx.new(|_| SidebarDragGhost {
+                                            label: drag.label.clone(),
+                                            palette: p,
+                                            cursor_offset,
+                                        })
+                                    })
+                                    .drag_over::<DraggedQuickAccessItem>(
+                                        move |style, drag, _, _| {
+                                            if !drag.item.matches(&item_over) {
+                                                style
+                                                    .bg(soft_tint(p.accent_primary, 0.16))
+                                                    .border_1()
+                                                    .border_color(solid(p.accent_primary))
+                                            } else {
+                                                style
+                                            }
+                                        },
+                                    )
+                                    .on_drop(cx.listener(
+                                        move |this,
+                                              drag: &DraggedQuickAccessItem,
+                                              _window,
+                                              cx| {
+                                            cx.stop_propagation();
+                                            this.reorder_quick_access_item(
+                                                drag.item.clone(),
+                                                item_drop.clone(),
+                                                cx,
+                                            );
+                                        },
+                                    ))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(
+                                            move |this, _: &MouseDownEvent, window, cx| {
+                                                this.navigate_active_pane(
+                                                    Location::local(&path_click),
+                                                    window,
+                                                    cx,
+                                                );
+                                            },
+                                        ),
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Middle,
+                                        cx.listener(
+                                            move |this, _: &MouseDownEvent, window, cx| {
+                                                let loc = Location::local(&path_mid);
+                                                if this.settings.show_tabs {
+                                                    this.open_new_tab(loc, window, cx);
+                                                } else {
+                                                    this.navigate_active_pane(loc, window, cx);
+                                                }
+                                            },
+                                        ),
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(
+                                            move |this, ev: &MouseDownEvent, window, cx| {
+                                                window.prevent_default();
+                                                this.open_context_menu(
+                                                    ev.position,
+                                                    ContextMenuTarget::KnownFolder(
+                                                        folder_ctx.clone(),
+                                                    ),
+                                                    cx,
+                                                );
+                                            },
+                                        ),
+                                    )
+                                    .child(Icon::new(icon).xsmall().text_color(if active {
+                                        solid(p.accent_primary)
+                                    } else {
+                                        solid(p.text_secondary)
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(if active {
+                                                solid(p.text_primary)
+                                            } else {
+                                                solid(p.text_secondary)
+                                            })
+                                            .child(label),
+                                    )
+                                    .into_any_element(),
+                            )
                         }
-                    })
-                    .on_drop(cx.listener(
-                        move |this, drag: &DraggedQuickAccessItem, _window, cx| {
-                            cx.stop_propagation();
-                            this.reorder_quick_access(drag.kind, kind, cx);
-                        },
-                    ))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                            this.navigate_active_pane(Location::local(&path_click), window, cx);
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                            let loc = Location::local(&path_mid);
-                            if this.settings.show_tabs {
-                                this.open_new_tab(loc, window, cx);
-                            } else {
-                                this.navigate_active_pane(loc, window, cx);
-                            }
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                            window.prevent_default();
-                            this.open_context_menu(
-                                ev.position,
-                                ContextMenuTarget::KnownFolder(folder_ctx.clone()),
-                                cx,
-                            );
-                        }),
-                    )
-                    .child(Icon::new(icon).xsmall().text_color(if active {
-                        solid(p.accent_primary)
-                    } else {
-                        solid(p.text_secondary)
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(if active {
-                                solid(p.text_primary)
-                            } else {
-                                solid(p.text_secondary)
-                            })
-                            .child(label),
-                    )
-            }))
-        })
-}
+                        QuickAccessItem::Pinned(path) => {
+                            let target = Location::local(path);
+                            let active = *current_loc == target;
+                            let name: SharedString = target.tab_title().into();
+                            let path_open = path.clone();
+                            let path_mid = path.clone();
+                            let path_ctx = path.clone();
+                            let path_unpin = path.clone();
+                            let item_over = item.clone();
+                            let item_drop = item.clone();
+                            let drag_payload = DraggedQuickAccessItem {
+                                item: item.clone(),
+                                label: name.clone(),
+                            };
 
-fn render_pinned_section(
-    ws: &Workspace,
-    current_loc: &Location,
-    collapsed: bool,
-    p: Palette,
-    cx: &mut Context<Workspace>,
-) -> impl IntoElement {
-    v_flex()
-        .gap_0p5()
-        .child(collapsible_section_header(
-            "sb-sec-pinned",
-            SidebarSection::Pinned,
-            collapsed,
-            p,
-            None,
-            cx,
-        ))
-        .when(!collapsed, |el| {
-            el.children(
-                ws.settings
-                    .pinned_folders
-                    .iter()
-                    .enumerate()
-                    .map(|(i, path)| {
-                        let target = Location::local(path);
+                            Some(
+                                h_flex()
+                                    .id(("sb-qa-item", i))
+                                    .w_full()
+                                    .h(px(32.))
+                                    .px_2p5()
+                                    .gap_2()
+                                    .items_center()
+                                    .rounded(px(RADIUS_CONTROL))
+                                    .cursor_pointer()
+                                    .bg(if active {
+                                        solid(p.bg_elevated)
+                                    } else {
+                                        gpui_kit::transparent_black()
+                                    })
+                                    .hover(move |s| s.bg(p.hover_bg()))
+                                    .on_drag(drag_payload, move |drag, cursor_offset, _, cx| {
+                                        cx.new(|_| SidebarDragGhost {
+                                            label: drag.label.clone(),
+                                            palette: p,
+                                            cursor_offset,
+                                        })
+                                    })
+                                    .drag_over::<DraggedQuickAccessItem>(
+                                        move |style, drag, _, _| {
+                                            if !drag.item.matches(&item_over) {
+                                                style
+                                                    .bg(soft_tint(p.accent_primary, 0.16))
+                                                    .border_1()
+                                                    .border_color(solid(p.accent_primary))
+                                            } else {
+                                                style
+                                            }
+                                        },
+                                    )
+                                    .on_drop(cx.listener(
+                                        move |this,
+                                              drag: &DraggedQuickAccessItem,
+                                              _window,
+                                              cx| {
+                                            cx.stop_propagation();
+                                            this.reorder_quick_access_item(
+                                                drag.item.clone(),
+                                                item_drop.clone(),
+                                                cx,
+                                            );
+                                        },
+                                    ))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(
+                                            move |this, _: &MouseDownEvent, window, cx| {
+                                                this.navigate_active_pane(
+                                                    Location::local(&path_open),
+                                                    window,
+                                                    cx,
+                                                );
+                                            },
+                                        ),
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Middle,
+                                        cx.listener(
+                                            move |this, _: &MouseDownEvent, window, cx| {
+                                                let loc = Location::local(&path_mid);
+                                                if this.settings.show_tabs {
+                                                    this.open_new_tab(loc, window, cx);
+                                                } else {
+                                                    this.navigate_active_pane(loc, window, cx);
+                                                }
+                                            },
+                                        ),
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(
+                                            move |this, ev: &MouseDownEvent, window, cx| {
+                                                window.prevent_default();
+                                                this.open_context_menu(
+                                                    ev.position,
+                                                    ContextMenuTarget::PinnedFolder(
+                                                        path_ctx.clone(),
+                                                    ),
+                                                    cx,
+                                                );
+                                            },
+                                        ),
+                                    )
+                                    .child(Icon::new(LucideIcon::Pin).xsmall().text_color(
+                                        if active {
+                                            solid(p.accent_primary)
+                                        } else {
+                                            solid(p.text_muted)
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(if active {
+                                                solid(p.text_primary)
+                                            } else {
+                                                solid(p.text_secondary)
+                                            })
+                                            .child(name),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(("sb-unpin", i))
+                                            .w(px(18.))
+                                            .h(px(18.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(3.))
+                                            .text_color(solid(p.text_muted))
+                                            .hover(move |s| {
+                                                s.bg(solid(p.bg_hover))
+                                                    .text_color(solid(p.text_primary))
+                                            })
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(
+                                                    move |this,
+                                                          _: &MouseDownEvent,
+                                                          window,
+                                                          cx| {
+                                                        window.prevent_default();
+                                                        this.unpin_folder(&path_unpin, cx);
+                                                    },
+                                                ),
+                                            )
+                                            .child(Icon::new(LucideIcon::X).xsmall()),
+                                    )
+                                    .into_any_element(),
+                            )
+                        }
+                        QuickAccessItem::Trash => {
+                            let active = *current_loc == Location::Trash;
+                            let label: SharedString = if cfg!(target_os = "windows") {
+                                "Recycle Bin".into()
+                            } else {
+                                "Trash".into()
+                            };
+                            let item_over = QuickAccessItem::Trash;
+                            let item_drop = QuickAccessItem::Trash;
+                            let drag_payload = DraggedQuickAccessItem {
+                                item: QuickAccessItem::Trash,
+                                label: label.clone(),
+                            };
+
+                            Some(
+                                h_flex()
+                                    .id(("sb-qa-item", i))
+                                    .w_full()
+                                    .h(px(32.))
+                                    .px_2p5()
+                                    .gap_2()
+                                    .items_center()
+                                    .rounded(px(RADIUS_CONTROL))
+                                    .cursor_pointer()
+                                    .bg(if active {
+                                        solid(p.bg_elevated)
+                                    } else {
+                                        gpui_kit::transparent_black()
+                                    })
+                                    .hover(move |s| s.bg(p.hover_bg()))
+                                    .on_drag(drag_payload, move |drag, cursor_offset, _, cx| {
+                                        cx.new(|_| SidebarDragGhost {
+                                            label: drag.label.clone(),
+                                            palette: p,
+                                            cursor_offset,
+                                        })
+                                    })
+                                    .drag_over::<DraggedQuickAccessItem>(
+                                        move |style, drag, _, _| {
+                                            if !drag.item.matches(&item_over) {
+                                                style
+                                                    .bg(soft_tint(p.accent_primary, 0.16))
+                                                    .border_1()
+                                                    .border_color(solid(p.accent_primary))
+                                            } else {
+                                                style
+                                            }
+                                        },
+                                    )
+                                    .on_drop(cx.listener(
+                                        move |this,
+                                              drag: &DraggedQuickAccessItem,
+                                              _window,
+                                              cx| {
+                                            cx.stop_propagation();
+                                            this.reorder_quick_access_item(
+                                                drag.item.clone(),
+                                                item_drop.clone(),
+                                                cx,
+                                            );
+                                        },
+                                    ))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                                            this.navigate_active_pane(Location::Trash, window, cx);
+                                        }),
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Middle,
+                                        cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                                            if this.settings.show_tabs {
+                                                this.open_new_tab(Location::Trash, window, cx);
+                                            } else {
+                                                this.navigate_active_pane(
+                                                    Location::Trash,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }
+                                        }),
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                                            window.prevent_default();
+                                            this.open_context_menu(
+                                                ev.position,
+                                                ContextMenuTarget::Trash,
+                                                cx,
+                                            );
+                                        }),
+                                    )
+                                    .child(Icon::new(LucideIcon::Trash).xsmall().text_color(
+                                        if active {
+                                            solid(p.accent_primary)
+                                        } else {
+                                            solid(p.text_secondary)
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(if active {
+                                                solid(p.text_primary)
+                                            } else {
+                                                solid(p.text_secondary)
+                                            })
+                                            .child(label),
+                                    )
+                                    .into_any_element(),
+                            )
+                        }
+                    }
+                }))
+                // Shared Linux GTK bookmarks synced directly inside Quick Access
+                .when(ws.settings.sync_gtk_bookmarks && !ws.gtk_bookmarks.is_empty(), |inner| {
+                    let extra_gtk: Vec<(String, PathBuf)> = ws
+                        .gtk_bookmarks
+                        .iter()
+                        .filter(|(_, bp)| !ws.settings.pinned_folders.contains(bp))
+                        .cloned()
+                        .collect();
+                    inner.children(extra_gtk.into_iter().enumerate().map(|(gi, (label, path))| {
+                        let target = Location::local(&path);
                         let active = *current_loc == target;
-                        let name: SharedString = target.tab_title().into();
+                        let name: SharedString = label.into();
                         let path_open = path.clone();
-                        let path_mid = path.clone();
-                        let path_unpin = path.clone();
-                        let path_drag_over = path.clone();
-                        let path_drop = path.clone();
-                        let drag_payload = DraggedPinnedFolder {
-                            path: path.clone(),
-                            label: name.clone(),
-                        };
+                        let path_mid = path;
 
                         h_flex()
-                            .id(("sb-pinned", i))
+                            .id(("sb-gtk-bm", gi))
                             .w_full()
                             .h(px(32.))
                             .px_2p5()
@@ -423,33 +694,6 @@ fn render_pinned_section(
                                 gpui_kit::transparent_black()
                             })
                             .hover(move |s| s.bg(p.hover_bg()))
-                            .on_drag(drag_payload, move |drag, cursor_offset, _, cx| {
-                                cx.new(|_| SidebarDragGhost {
-                                    label: drag.label.clone(),
-                                    palette: p,
-                                    cursor_offset,
-                                })
-                            })
-                            .drag_over::<DraggedPinnedFolder>(move |style, drag, _, _| {
-                                if drag.path != path_drag_over {
-                                    style
-                                        .bg(soft_tint(p.accent_primary, 0.16))
-                                        .border_t_2()
-                                        .border_color(solid(p.accent_primary))
-                                } else {
-                                    style
-                                }
-                            })
-                            .on_drop(cx.listener(
-                                move |this, drag: &DraggedPinnedFolder, _window, cx| {
-                                    cx.stop_propagation();
-                                    this.reorder_pinned_folder(
-                                        drag.path.clone(),
-                                        path_drop.clone(),
-                                        cx,
-                                    );
-                                },
-                            ))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
@@ -471,7 +715,7 @@ fn render_pinned_section(
                                     }
                                 }),
                             )
-                            .child(Icon::new(LucideIcon::Pin).xsmall().text_color(if active {
+                            .child(Icon::new(LucideIcon::Folder).xsmall().text_color(if active {
                                 solid(p.accent_primary)
                             } else {
                                 solid(p.text_muted)
@@ -491,120 +735,33 @@ fn render_pinned_section(
                             )
                             .child(
                                 div()
-                                    .id(("sb-unpin", i))
-                                    .w(px(18.))
-                                    .h(px(18.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
+                                    .px_1()
                                     .rounded(px(3.))
+                                    .bg(solid(p.bg_surface))
+                                    .text_size(px(9.))
                                     .text_color(solid(p.text_muted))
-                                    .hover(move |s| {
-                                        s.bg(solid(p.bg_hover))
-                                            .text_color(solid(p.text_primary))
-                                    })
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(
-                                            move |this, _: &MouseDownEvent, window, cx| {
-                                                window.prevent_default();
-                                                this.unpin_folder(&path_unpin, cx);
-                                            },
-                                        ),
-                                    )
-                                    .child(Icon::new(LucideIcon::X).xsmall()),
+                                    .child("GTK"),
                             )
-                    }),
-            )
-            .when(ws.settings.sync_gtk_bookmarks && !ws.gtk_bookmarks.is_empty(), |el| {
-                let extra_gtk: Vec<(String, PathBuf)> = ws
-                    .gtk_bookmarks
-                    .iter()
-                    .filter(|(_, p)| !ws.settings.pinned_folders.contains(p))
-                    .cloned()
-                    .collect();
-                el.children(extra_gtk.into_iter().enumerate().map(|(gi, (label, path))| {
-                    let target = Location::local(&path);
-                    let active = *current_loc == target;
-                    let name: SharedString = label.into();
-                    let path_open = path.clone();
-                    let path_mid = path;
-
-                    h_flex()
-                        .id(("sb-gtk-bm", gi))
-                        .w_full()
-                        .h(px(32.))
-                        .px_2p5()
-                        .gap_2()
-                        .items_center()
-                        .rounded(px(RADIUS_CONTROL))
-                        .cursor_pointer()
-                        .bg(if active {
-                            solid(p.bg_elevated)
-                        } else {
-                            gpui_kit::transparent_black()
-                        })
-                        .hover(move |s| s.bg(p.hover_bg()))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                                this.navigate_active_pane(
-                                    Location::local(&path_open),
-                                    window,
-                                    cx,
-                                );
-                            }),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Middle,
-                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                                let loc = Location::local(&path_mid);
-                                if this.settings.show_tabs {
-                                    this.open_new_tab(loc, window, cx);
-                                } else {
-                                    this.navigate_active_pane(loc, window, cx);
-                                }
-                            }),
-                        )
-                        .child(Icon::new(LucideIcon::Folder).xsmall().text_color(if active {
-                            solid(p.accent_primary)
-                        } else {
-                            solid(p.text_muted)
-                        }))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .text_color(if active {
-                                    solid(p.text_primary)
-                                } else {
-                                    solid(p.text_secondary)
-                                })
-                                .child(name),
-                        )
-                        .child(
-                            div()
-                                .px_1()
-                                .rounded(px(3.))
-                                .bg(solid(p.bg_surface))
-                                .text_size(px(9.))
-                                .text_color(solid(p.text_muted))
-                                .child("GTK"),
-                        )
-                }))
-            })
+                    }))
+                })
+                .into_any_element();
+            el.child(wrap_collapsible_body("sb-body-qa", sample, anim, body))
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_drives_section(
     ws: &Workspace,
     current_loc: &Location,
     collapsed: bool,
+    ever_toggled: bool,
+    anim: AnimationMode,
     p: Palette,
+    window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
+    let sample =
+        sample_panel_presence("sb-body-drives", !collapsed, ever_toggled, anim, window, cx);
     let refresh_btn = Button::new("sb-refresh-drives")
         .with_size(Size::XSmall)
         .ghost()
@@ -621,12 +778,15 @@ fn render_drives_section(
             "sb-sec-drives",
             SidebarSection::Drives,
             collapsed,
+            anim,
             p,
             Some(refresh_btn),
             cx,
         ))
-        .when(!collapsed, |el| {
-            el.children(ws.volumes.iter().enumerate().map(|(i, vol)| {
+        .when(sample.should_render(), |el| {
+            let body = v_flex()
+                .gap_0p5()
+                .children(ws.volumes.iter().enumerate().map(|(i, vol)| {
                 let target = Location::local(&vol.root_path);
                 let active = match current_loc {
                     Location::Local(path) => path
@@ -717,12 +877,12 @@ fn render_drives_section(
                                     .rounded(px(1.))
                                     .bg(solid(p.border_subtle))
                                     .overflow_hidden()
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(relative(frac))
-                                            .bg(solid(bar_hex)),
-                                    ),
+                                    .child(animate_live_progress(
+                                        div().h_full().bg(solid(bar_hex)),
+                                        ("sb-drv-bar", i),
+                                        frac,
+                                        anim,
+                                    )),
                             ),
                     )
             }))
@@ -769,16 +929,24 @@ fn render_drives_section(
                             .child("LUKS"),
                     )
             }))
+                .into_any_element();
+            el.child(wrap_collapsible_body("sb-body-drives", sample, anim, body))
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_network_section(
     ws: &Workspace,
     current_loc: &Location,
     collapsed: bool,
+    ever_toggled: bool,
+    anim: AnimationMode,
     p: Palette,
+    window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
+    let sample =
+        sample_panel_presence("sb-body-network", !collapsed, ever_toggled, anim, window, cx);
     let p2p_active = ws.is_p2p_active();
     let peer_count = ws.p2p_nearby_peers.len();
 
@@ -829,14 +997,17 @@ fn render_network_section(
             "sb-sec-network",
             SidebarSection::Network,
             collapsed,
+            anim,
             p,
             Some(actions),
             cx,
         ))
-        .when(!collapsed, |el| {
-            el.children(
-                ws.settings
-                    .network_connections
+        .when(sample.should_render(), |el| {
+            let body = v_flex()
+                .gap_0p5()
+                .children(
+                    ws.settings
+                        .network_connections
                     .iter()
                     .enumerate()
                     .map(|(i, conn)| render_network_connection_row(ws, i, conn, current_loc, p, cx)),
@@ -996,6 +1167,8 @@ fn render_network_section(
                             )
                     }),
             )
+            .into_any_element();
+            el.child(wrap_collapsible_body("sb-body-network", sample, anim, body))
         })
 }
 
@@ -1126,27 +1299,35 @@ fn render_network_connection_row(
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_wsl_section(
     ws: &Workspace,
     current_loc: &Location,
     collapsed: bool,
+    ever_toggled: bool,
+    anim: AnimationMode,
     p: Palette,
+    window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
+    let sample = sample_panel_presence("sb-body-wsl", !collapsed, ever_toggled, anim, window, cx);
     v_flex()
         .gap_0p5()
         .child(collapsible_section_header(
             "sb-sec-wsl",
             SidebarSection::LinuxWsl,
             collapsed,
+            anim,
             p,
             None,
             cx,
         ))
-        .when(!collapsed, |el| {
-            el.children(
-                ws.wsl_distros
-                    .iter()
+        .when(sample.should_render(), |el| {
+            let body = v_flex()
+                .gap_0p5()
+                .children(
+                    ws.wsl_distros
+                        .iter()
                     .enumerate()
                     .map(|(i, (name, path))| {
                         let target = Location::local(path);
@@ -1210,6 +1391,8 @@ fn render_wsl_section(
                             )
                     }),
             )
+            .into_any_element();
+            el.child(wrap_collapsible_body("sb-body-wsl", sample, anim, body))
         })
 }
 
@@ -1217,15 +1400,11 @@ fn collapsible_section_header(
     id: &'static str,
     section: SidebarSection,
     collapsed: bool,
+    anim: AnimationMode,
     p: Palette,
     trailing: Option<AnyElement>,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
-    let chevron = if collapsed {
-        LucideIcon::ChevronRight
-    } else {
-        LucideIcon::ChevronDown
-    };
     let drag_payload = DraggedSidebarSection {
         section,
         label: section.label().into(),
@@ -1286,7 +1465,7 @@ fn collapsible_section_header(
                         );
                     }),
                 )
-                .child(Icon::new(chevron).xsmall())
+                .child(animate_chevron((id, 1usize), collapsed, anim))
                 .child(
                     div()
                         .flex_1()

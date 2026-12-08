@@ -14,6 +14,7 @@ use gpui_kit::{
 use texplorer_core::{AccentPreset, Location, PaneSide, ThemePreset, ViewMode};
 
 use crate::theme::{RADIUS_CONTROL, RADIUS_ROW, full_hit_input, soft_tint, solid};
+use crate::ui::motion::{animate_backdrop, animate_modal_card};
 use crate::ui::workspace::Workspace;
 
 /// Action dispatched when an entry is chosen from the `Ctrl+Shift+P` Command Palette.
@@ -468,6 +469,7 @@ pub fn render_command_palette_modal(
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let p = ws.palette();
+    let anim = ws.animation_mode(cx);
     let items = filtered_palette_items(&state.query);
     let selected_idx = state.selected_idx.min(items.len().saturating_sub(1));
 
@@ -497,7 +499,7 @@ pub fn render_command_palette_modal(
                 _ => {}
             }
         }))
-        .child(
+        .child(animate_backdrop(
             div()
                 .id("cmd-palette-backdrop")
                 .absolute()
@@ -517,8 +519,10 @@ pub fn render_command_palette_modal(
                         this.close_command_palette(window, cx);
                     }),
                 ),
-        )
-        .child(
+            "cmd-palette-backdrop-anim",
+            anim,
+        ))
+        .child(animate_modal_card(
             v_flex()
                 .id("cmd-palette-card")
                 .relative()
@@ -672,5 +676,7 @@ pub fn render_command_palette_modal(
                                 })
                         })),
                 ),
-        )
+            "cmd-palette-card-anim",
+            anim,
+        ))
 }
