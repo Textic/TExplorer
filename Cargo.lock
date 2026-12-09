@@ -8808,7 +8808,7 @@ dependencies = [
 
 [[package]]
 name = "texplorer-app"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
@@ -8837,7 +8837,7 @@ dependencies = [
 
 [[package]]
 name = "texplorer-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bitflags 2.13.2",
  "dirs 6.0.0",
@@ -8850,7 +8850,7 @@ dependencies = [
 
 [[package]]
 name = "texplorer-disk"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bitflags 2.13.2",
  "libc",
@@ -8863,7 +8863,7 @@ dependencies = [
 
 [[package]]
 name = "texplorer-mft"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "rayon",
  "regex",
@@ -8874,7 +8874,7 @@ dependencies = [
 
 [[package]]
 name = "texplorer-net"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -8893,7 +8893,7 @@ dependencies = [
 
 [[package]]
 name = "texplorer-ops"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "futures-channel",
@@ -8904,7 +8904,7 @@ dependencies = [
 
 [[package]]
 name = "texplorer-platform"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dirs 6.0.0",
  "image",
@@ -8924,7 +8924,7 @@ dependencies = [
 
 [[package]]
 name = "texplorer-service"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "rayon",
  "serde_json",
@@ -8934,7 +8934,7 @@ dependencies = [
 
 [[package]]
 name = "texplorer-vfs"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "flate2",
  "md-5",
