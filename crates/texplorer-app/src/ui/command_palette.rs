@@ -11,9 +11,10 @@ use gpui_kit::{
     },
     div, prelude::*, px,
 };
-use texplorer_core::{AccentPreset, Location, PaneSide, ThemePreset, ViewMode};
+use texplorer_core::{AccentPreset, Location, PaneSide, ShortcutAction, ThemePreset, ViewMode};
 
 use crate::theme::{RADIUS_CONTROL, RADIUS_ROW, full_hit_input, soft_tint, solid};
+use crate::ui::modals::SettingsCategory;
 use crate::ui::motion::{animate_backdrop, animate_modal_card};
 use crate::ui::workspace::Workspace;
 
@@ -33,10 +34,13 @@ pub enum PaletteCommand {
     CloseTab,
     GoHome,
     ToggleSplit,
+    CopyToOppositePane,
+    MoveToOppositePane,
     ToggleSidebar,
     ToggleInspector,
     ToggleHidden,
     ToggleTabs,
+    ToggleFileListScrollbar,
     ToggleRestoreSession,
     ViewMode(ViewMode),
     NewFolder,
@@ -46,6 +50,7 @@ pub enum PaletteCommand {
     OpenTerminal,
     OpenEditor,
     OpenSettings,
+    OpenShortcutsSettings,
     RebuildMftIndex,
     CheckUpdates,
     SetTheme(ThemePreset),
@@ -57,9 +62,22 @@ pub struct PaletteItem {
     pub id: &'static str,
     pub category: &'static str,
     pub title: &'static str,
-    pub shortcut: Option<&'static str>,
+    pub shortcut_action: Option<ShortcutAction>,
+    pub static_shortcut: Option<&'static str>,
     pub icon: LucideIcon,
     pub cmd: PaletteCommand,
+}
+
+impl PaletteItem {
+    fn resolve_shortcut(&self, ws: &Workspace) -> Option<SharedString> {
+        if let Some(action) = self.shortcut_action {
+            ws.settings
+                .primary_shortcut_display(action)
+                .map(SharedString::from)
+        } else {
+            self.static_shortcut.map(SharedString::from)
+        }
+    }
 }
 
 /// Interactive state for the `Ctrl+Shift+P` Command Palette overlay.
@@ -79,7 +97,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             } else {
                 "Global File Search (Parallel)"
             },
-            shortcut: Some("Ctrl+K"),
+            shortcut_action: Some(ShortcutAction::OpenGlobalSearch),
+            static_shortcut: None,
             icon: LucideIcon::Search,
             cmd: PaletteCommand::GlobalSearch,
         },
@@ -87,7 +106,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-disk-analyzer",
             category: "Tools",
             title: "Open Disk Space Analyzer",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::HardDrive,
             cmd: PaletteCommand::OpenDiskAnalyzer,
         },
@@ -95,7 +115,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-analyze-active-folder",
             category: "Tools",
             title: "Analyze Active Folder Space",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::HardDrive,
             cmd: PaletteCommand::AnalyzeActiveFolder,
         },
@@ -103,7 +124,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-bulk-rename",
             category: "Tools",
             title: "Bulk Rename Selected Items",
-            shortcut: Some("Ctrl+Shift+R"),
+            shortcut_action: Some(ShortcutAction::OpenBulkRename),
+            static_shortcut: None,
             icon: LucideIcon::Pencil,
             cmd: PaletteCommand::BulkRename,
         },
@@ -111,7 +133,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-quicklook",
             category: "Preview",
             title: "Toggle QuickLook Preview",
-            shortcut: Some("Space"),
+            shortcut_action: Some(ShortcutAction::ToggleQuickLook),
+            static_shortcut: None,
             icon: LucideIcon::Eye,
             cmd: PaletteCommand::QuickLook,
         },
@@ -119,7 +142,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-hashes",
             category: "Tools",
             title: "Compute SHA-256 & MD5 Checksums",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::ShieldCheck,
             cmd: PaletteCommand::ComputeChecksums,
         },
@@ -127,7 +151,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-locks",
             category: "Tools",
             title: "Check File Locks (Restart Manager)",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::TriangleAlert,
             cmd: PaletteCommand::CheckFileLocks,
         },
@@ -135,7 +160,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-zip",
             category: "Archive",
             title: "Compress Selected Items to ZIP",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::FileArchive,
             cmd: PaletteCommand::CompressZip,
         },
@@ -143,7 +169,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-extract",
             category: "Archive",
             title: "Extract Selected Archive Here",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::FolderOpen,
             cmd: PaletteCommand::ExtractArchive,
         },
@@ -151,7 +178,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-new-tab",
             category: "Navigation",
             title: "Open New Tab",
-            shortcut: Some("Ctrl+T"),
+            shortcut_action: Some(ShortcutAction::NewTab),
+            static_shortcut: None,
             icon: LucideIcon::Plus,
             cmd: PaletteCommand::NewTab,
         },
@@ -159,7 +187,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-close-tab",
             category: "Navigation",
             title: "Close Current Tab",
-            shortcut: Some("Ctrl+W"),
+            shortcut_action: Some(ShortcutAction::CloseTab),
+            static_shortcut: None,
             icon: LucideIcon::X,
             cmd: PaletteCommand::CloseTab,
         },
@@ -167,7 +196,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-home",
             category: "Navigation",
             title: "Go to Home / This PC",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::House,
             cmd: PaletteCommand::GoHome,
         },
@@ -175,15 +205,35 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-split",
             category: "Layout",
             title: "Toggle Dual-Pane Split View",
-            shortcut: Some("Ctrl+\\"),
+            shortcut_action: Some(ShortcutAction::ToggleSplitPane),
+            static_shortcut: None,
             icon: LucideIcon::Columns2,
             cmd: PaletteCommand::ToggleSplit,
+        },
+        PaletteItem {
+            id: "cp-copy-opposite",
+            category: "Dual Pane",
+            title: "Copy Selected Items to Opposite Pane",
+            shortcut_action: Some(ShortcutAction::CopyToOppositePane),
+            static_shortcut: None,
+            icon: LucideIcon::Copy,
+            cmd: PaletteCommand::CopyToOppositePane,
+        },
+        PaletteItem {
+            id: "cp-move-opposite",
+            category: "Dual Pane",
+            title: "Move Selected Items to Opposite Pane",
+            shortcut_action: Some(ShortcutAction::MoveToOppositePane),
+            static_shortcut: None,
+            icon: LucideIcon::ArrowLeftRight,
+            cmd: PaletteCommand::MoveToOppositePane,
         },
         PaletteItem {
             id: "cp-sidebar",
             category: "Layout",
             title: "Toggle Left Sidebar",
-            shortcut: Some("Ctrl+B"),
+            shortcut_action: Some(ShortcutAction::ToggleSidebar),
+            static_shortcut: None,
             icon: LucideIcon::List,
             cmd: PaletteCommand::ToggleSidebar,
         },
@@ -191,7 +241,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-inspector",
             category: "Layout",
             title: "Toggle Preview & Inspector Panel",
-            shortcut: Some("Alt+P"),
+            shortcut_action: Some(ShortcutAction::ToggleInspector),
+            static_shortcut: None,
             icon: LucideIcon::Eye,
             cmd: PaletteCommand::ToggleInspector,
         },
@@ -199,7 +250,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-hidden",
             category: "View",
             title: "Toggle Hidden Files",
-            shortcut: Some("Ctrl+H"),
+            shortcut_action: Some(ShortcutAction::ToggleHiddenFiles),
+            static_shortcut: None,
             icon: LucideIcon::EyeOff,
             cmd: PaletteCommand::ToggleHidden,
         },
@@ -207,15 +259,26 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-tabs",
             category: "Layout",
             title: "Toggle Top Tab Bar",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::LayoutList,
             cmd: PaletteCommand::ToggleTabs,
+        },
+        PaletteItem {
+            id: "cp-file-scrollbar",
+            category: "Layout",
+            title: "Toggle Draggable File List Scrollbar",
+            shortcut_action: None,
+            static_shortcut: None,
+            icon: LucideIcon::List,
+            cmd: PaletteCommand::ToggleFileListScrollbar,
         },
         PaletteItem {
             id: "cp-restore-session",
             category: "App",
             title: "Toggle Restore Tabs & Window on Startup",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::RefreshCw,
             cmd: PaletteCommand::ToggleRestoreSession,
         },
@@ -223,7 +286,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-vm-details",
             category: "View",
             title: "Switch View: Details Table",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::LayoutList,
             cmd: PaletteCommand::ViewMode(ViewMode::Details),
         },
@@ -231,7 +295,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-vm-grid",
             category: "View",
             title: "Switch View: Thumbnail Grid",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::LayoutGrid,
             cmd: PaletteCommand::ViewMode(ViewMode::Grid),
         },
@@ -239,7 +304,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-vm-compact",
             category: "View",
             title: "Switch View: Compact List",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::List,
             cmd: PaletteCommand::ViewMode(ViewMode::Compact),
         },
@@ -247,7 +313,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-new-folder",
             category: "File",
             title: "Create New Folder",
-            shortcut: Some("Ctrl+Shift+N"),
+            shortcut_action: Some(ShortcutAction::CreateNewFolder),
+            static_shortcut: None,
             icon: LucideIcon::FolderPlus,
             cmd: PaletteCommand::NewFolder,
         },
@@ -255,7 +322,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-new-file",
             category: "File",
             title: "Create New Empty File",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::FilePlus,
             cmd: PaletteCommand::NewFile,
         },
@@ -263,7 +331,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-undo",
             category: "Edit",
             title: "Undo Last File Operation",
-            shortcut: Some("Ctrl+Z"),
+            shortcut_action: Some(ShortcutAction::UndoActionCmd),
+            static_shortcut: None,
             icon: LucideIcon::Undo2,
             cmd: PaletteCommand::Undo,
         },
@@ -271,7 +340,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-redo",
             category: "Edit",
             title: "Redo Last File Operation",
-            shortcut: Some("Ctrl+Y"),
+            shortcut_action: Some(ShortcutAction::RedoActionCmd),
+            static_shortcut: None,
             icon: LucideIcon::Redo2,
             cmd: PaletteCommand::Redo,
         },
@@ -279,15 +349,17 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-terminal",
             category: "Developer",
             title: "Open Terminal in Active Folder",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::Terminal,
             cmd: PaletteCommand::OpenTerminal,
         },
         PaletteItem {
             id: "cp-editor",
             category: "Developer",
-            title: "Open Active Folder in Code Editor",
-            shortcut: None,
+            title: "Open Selected Item or Folder in Code Editor",
+            shortcut_action: Some(ShortcutAction::OpenInEditor),
+            static_shortcut: None,
             icon: LucideIcon::Code,
             cmd: PaletteCommand::OpenEditor,
         },
@@ -295,15 +367,26 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-settings",
             category: "App",
             title: "Open Settings",
-            shortcut: Some("Ctrl+,"),
+            shortcut_action: Some(ShortcutAction::OpenSettings),
+            static_shortcut: None,
             icon: LucideIcon::Settings,
             cmd: PaletteCommand::OpenSettings,
+        },
+        PaletteItem {
+            id: "cp-shortcuts",
+            category: "App",
+            title: "Keyboard Shortcuts & Presets...",
+            shortcut_action: None,
+            static_shortcut: None,
+            icon: LucideIcon::Keyboard,
+            cmd: PaletteCommand::OpenShortcutsSettings,
         },
         PaletteItem {
             id: "cp-updates",
             category: "App",
             title: "Check for TExplorer Updates",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::Download,
             cmd: PaletteCommand::CheckUpdates,
         },
@@ -314,7 +397,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id: "cp-mft-rebuild",
             category: "Search",
             title: "Rebuild NTFS $MFT Index Service",
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::RefreshCw,
             cmd: PaletteCommand::RebuildMftIndex,
         });
@@ -331,7 +415,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id,
             category: "Theme",
             title,
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::Settings,
             cmd: PaletteCommand::SetTheme(theme),
         });
@@ -350,7 +435,8 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             id,
             category: "Accent",
             title,
-            shortcut: None,
+            shortcut_action: None,
+            static_shortcut: None,
             icon: LucideIcon::Settings,
             cmd: PaletteCommand::SetAccent(accent),
         });
@@ -407,10 +493,17 @@ pub fn execute_palette_command(
         }
         PaletteCommand::GoHome => ws.navigate_active_pane(Location::Home, window, cx),
         PaletteCommand::ToggleSplit => ws.toggle_split_active_tab(window, cx),
+        PaletteCommand::CopyToOppositePane => {
+            ws.copy_or_move_to_opposite_pane(side, false, window, cx);
+        }
+        PaletteCommand::MoveToOppositePane => {
+            ws.copy_or_move_to_opposite_pane(side, true, window, cx);
+        }
         PaletteCommand::ToggleSidebar => ws.toggle_sidebar(cx),
         PaletteCommand::ToggleInspector => ws.toggle_inspector(cx),
         PaletteCommand::ToggleHidden => ws.toggle_hidden_for_pane(side, cx),
         PaletteCommand::ToggleTabs => ws.toggle_show_tabs(cx),
+        PaletteCommand::ToggleFileListScrollbar => ws.toggle_file_list_scrollbar(cx),
         PaletteCommand::ToggleRestoreSession => ws.toggle_restore_tabs_on_startup(window, cx),
         PaletteCommand::ViewMode(m) => ws.set_pane_view_mode(side, m, cx),
         PaletteCommand::NewFolder => {
@@ -443,15 +536,21 @@ pub fn execute_palette_command(
             }
         }
         PaletteCommand::OpenEditor => {
-            if let Some(dir) = ws
-                .active_tab()
-                .and_then(|t| t.model.pane(side).location.as_local_path())
-                .map(|p| p.to_path_buf())
-            {
-                ws.open_editor_at(&dir, cx);
+            let target = ws.active_tab().and_then(|t| {
+                let pane = t.model.pane(side);
+                pane.primary_selected_entry()
+                    .and_then(|e| e.location.as_local_path())
+                    .or_else(|| pane.location.as_local_path())
+                    .map(|p| p.to_path_buf())
+            });
+            if let Some(path) = target {
+                ws.open_editor_at(&path, cx);
             }
         }
         PaletteCommand::OpenSettings => ws.open_settings_modal(window, cx),
+        PaletteCommand::OpenShortcutsSettings => {
+            ws.open_settings_category(SettingsCategory::Shortcuts, window, cx);
+        }
         PaletteCommand::RebuildMftIndex => ws.rebuild_mft_index(cx),
         PaletteCommand::CheckUpdates => {
             ws.open_settings_category(crate::ui::modals::SettingsCategory::Updates, window, cx);
@@ -595,6 +694,7 @@ pub fn render_command_palette_modal(
                             let cmd = item.cmd;
                             let cat: SharedString = item.category.into();
                             let title: SharedString = item.title.into();
+                            let shortcut = item.resolve_shortcut(ws);
 
                             h_flex()
                                 .id(item.id)
@@ -659,7 +759,7 @@ pub fn render_command_palette_modal(
                                                 .child(title),
                                         ),
                                 )
-                                .when_some(item.shortcut, |el, sc| {
+                                .when_some(shortcut, |el, sc| {
                                     el.child(
                                         div()
                                             .flex_shrink_0()

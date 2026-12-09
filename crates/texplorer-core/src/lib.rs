@@ -6,6 +6,7 @@ pub mod location;
 pub mod network;
 pub mod session;
 pub mod settings;
+pub mod shortcuts;
 pub mod workspace_model;
 
 pub use config_toml::{
@@ -30,6 +31,11 @@ pub use session::{
 pub use settings::{
     AccentPreset, AnimationMode, AppSettings, IconStyle, QuickAccessItem, SidebarSection, SizeUnit,
     ThemePreset, WindowBackdrop,
+};
+pub use shortcuts::{
+    ShortcutAction, ShortcutGroup, ShortcutPreset, format_shortcut_display,
+    format_shortcuts_display, normalize_live_keystroke, normalize_shortcut_str,
+    preset_override_map, resolve_effective_bindings, sanitize_keybindings_map,
 };
 pub use workspace_model::{
     DetailsDisplayRow, GridDisplayRow, PaneModel, PaneSide, SelectionSet, TabModel,

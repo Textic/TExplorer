@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,10 @@ use crate::config_toml::{
 };
 use crate::entry::{KnownFolder, KnownFolderKind, ViewMode};
 use crate::network::NetworkConnection;
+use crate::shortcuts::{
+    ShortcutAction, ShortcutPreset, format_shortcut_display, normalize_shortcut_str,
+    preset_override_map, resolve_effective_bindings, sanitize_keybindings_map,
+};
 
 /// Base surface theme preset. Files palettes appear first, followed by Obsidian Dark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -622,6 +627,7 @@ pub struct AppSettings {
     pub show_file_extensions: bool,
     pub show_sidebar: bool,
     pub show_inspector: bool,
+    pub show_file_list_scrollbar: bool,
     pub show_trash_in_quick_access: bool,
     pub calculate_folder_sizes: bool,
     pub use_mft_service: bool,
@@ -652,6 +658,8 @@ pub struct AppSettings {
     pub quicklook_video_volume: u8,
     pub terminal_command: String,
     pub editor_command: String,
+    /// User-customized keyboard shortcut overrides (`action_key -> vec!["ctrl-shift-p"]`).
+    pub keybindings: BTreeMap<String, Vec<String>>,
 }
 
 impl Default for AppSettings {
@@ -683,6 +691,7 @@ impl Default for AppSettings {
             show_file_extensions: true,
             show_sidebar: true,
             show_inspector: false,
+            show_file_list_scrollbar: true,
             show_trash_in_quick_access: true,
             calculate_folder_sizes: true,
             use_mft_service: true,
@@ -717,6 +726,7 @@ impl Default for AppSettings {
                 String::new()
             },
             editor_command: "code".to_string(),
+            keybindings: BTreeMap::new(),
         }
     }
 }
@@ -735,6 +745,7 @@ impl AppSettings {
         if self.icon_theme.trim().is_empty() {
             self.icon_theme = "auto".to_string();
         }
+        self.keybindings = sanitize_keybindings_map(&self.keybindings);
     }
 
     /// Returns the platform config directory path for TExplorer:
@@ -1315,6 +1326,129 @@ impl AppSettings {
     /// Looks up a saved network connection profile by `id`.
     pub fn network_connection(&self, id: Uuid) -> Option<&NetworkConnection> {
         self.network_connections.iter().find(|c| c.id == id)
+    }
+
+    /// Returns the active GPUI keystroke strings bound to `action`.
+    pub fn effective_shortcuts(&self, action: ShortcutAction) -> Vec<String> {
+        resolve_effective_bindings(&self.keybindings, action)
+    }
+
+    /// Returns the primary display label (`"Alt+F5"`, `"Ctrl+K"`, etc.) for `action`, if bound.
+    pub fn primary_shortcut_display(&self, action: ShortcutAction) -> Option<String> {
+        self.effective_shortcuts(action)
+            .first()
+            .map(|b| format_shortcut_display(b))
+    }
+
+    /// Returns `true` when `action` currently differs from its built-in default bindings.
+    pub fn is_shortcut_customized(&self, action: ShortcutAction) -> bool {
+        if !action.is_customizable() {
+            return false;
+        }
+        self.keybindings.contains_key(action.config_key())
+    }
+
+    /// Finds any other action currently bound to `canonical_binding`.
+    pub fn find_shortcut_conflict(
+        &self,
+        canonical_binding: &str,
+        excluding: ShortcutAction,
+    ) -> Option<ShortcutAction> {
+        ShortcutAction::ALL.into_iter().find(|&other| {
+            other != excluding
+                && self
+                    .effective_shortcuts(other)
+                    .iter()
+                    .any(|b| b == canonical_binding)
+        })
+    }
+
+    /// Assigns `raw_binding` as the shortcut for `action`, cleanly resolving any conflict on
+    /// another customizable action (returning the conflicting action if reassigned).
+    pub fn assign_shortcut(
+        &mut self,
+        action: ShortcutAction,
+        raw_binding: &str,
+    ) -> Result<Option<ShortcutAction>, String> {
+        if !action.is_customizable() {
+            return Err(format!("\"{}\" is reserved and cannot be changed.", action.name()));
+        }
+        let canonical = normalize_shortcut_str(raw_binding)?;
+        let conflict = self.find_shortcut_conflict(&canonical, action);
+        if let Some(other) = conflict {
+            if !other.is_customizable() {
+                return Err(format!(
+                    "{} is reserved by \"{}\".",
+                    format_shortcut_display(&canonical),
+                    other.name()
+                ));
+            }
+            let remaining: Vec<String> = self
+                .effective_shortcuts(other)
+                .into_iter()
+                .filter(|b| b != &canonical)
+                .collect();
+            self.set_shortcut_list(other, remaining);
+        }
+        self.set_shortcut_list(action, vec![canonical]);
+        Ok(conflict)
+    }
+
+    /// Unassigns all shortcuts from `action`.
+    pub fn clear_shortcut(&mut self, action: ShortcutAction) {
+        if action.is_customizable() {
+            self.set_shortcut_list(action, Vec::new());
+        }
+    }
+
+    /// Restores `action` back to its built-in default bindings, clearing any colliding binding
+    /// from other customizable actions so no duplicate keybindings remain.
+    pub fn reset_shortcut(&mut self, action: ShortcutAction) {
+        self.keybindings.remove(action.config_key());
+        for &default_binding in action.default_bindings() {
+            while let Some(other) = self.find_shortcut_conflict(default_binding, action) {
+                if !other.is_customizable() {
+                    break;
+                }
+                let remaining: Vec<String> = self
+                    .effective_shortcuts(other)
+                    .into_iter()
+                    .filter(|b| b != default_binding)
+                    .collect();
+                self.set_shortcut_list(other, remaining);
+            }
+        }
+    }
+
+    /// Restores every shortcut to its built-in Windows Default binding.
+    pub fn reset_all_shortcuts(&mut self) {
+        self.keybindings.clear();
+    }
+
+    /// Applies a built-in shortcut preset (`WindowsDefault` or `Commander`).
+    pub fn apply_shortcut_preset(&mut self, preset: ShortcutPreset) {
+        self.keybindings = preset_override_map(preset);
+    }
+
+    /// Returns the matching built-in preset if the current override map equals it exactly.
+    pub fn active_shortcut_preset(&self) -> Option<ShortcutPreset> {
+        ShortcutPreset::ALL
+            .into_iter()
+            .find(|&preset| self.keybindings == preset_override_map(preset))
+    }
+
+    fn set_shortcut_list(&mut self, action: ShortcutAction, list: Vec<String>) {
+        let defaults: Vec<String> = action
+            .default_bindings()
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        if list == defaults {
+            self.keybindings.remove(action.config_key());
+        } else {
+            self.keybindings
+                .insert(action.config_key().to_string(), list);
+        }
     }
 }
 
