@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -516,6 +517,7 @@ struct TomlConfigDocument {
     layout: Option<TomlLayout>,
     behavior: Option<TomlBehavior>,
     tools: Option<TomlTools>,
+    keybindings: Option<BTreeMap<String, TomlShortcutBinding>>,
     network: Option<Vec<NetworkConnection>>,
     scripts: Option<Vec<CustomScript>>,
     // Flat fallback keys (if a user writes unsectioned keys at top-level)
@@ -544,6 +546,8 @@ struct TomlConfigDocument {
     show_file_extensions: Option<bool>,
     show_sidebar: Option<bool>,
     show_inspector: Option<bool>,
+    #[serde(alias = "show_scrollbar")]
+    show_file_list_scrollbar: Option<bool>,
     #[serde(alias = "show_recycle_bin", alias = "show_trash")]
     show_trash_in_quick_access: Option<bool>,
     show_sidebar_p2p_row: Option<bool>,
@@ -615,6 +619,8 @@ struct TomlLayout {
     show_file_extensions: Option<bool>,
     show_sidebar: Option<bool>,
     show_inspector: Option<bool>,
+    #[serde(alias = "show_scrollbar")]
+    show_file_list_scrollbar: Option<bool>,
     #[serde(alias = "show_recycle_bin", alias = "show_trash")]
     show_trash_in_quick_access: Option<bool>,
     show_sidebar_p2p_row: Option<bool>,
@@ -658,6 +664,29 @@ struct TomlTools {
     quicklook_video_volume: Option<u8>,
 }
 
+/// Accepts either a single shortcut string (`"f5"`) or a list (`["f5", "ctrl-r"]`) in `[keybindings]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+enum TomlShortcutBinding {
+    Single(String),
+    Multiple(Vec<String>),
+}
+
+impl TomlShortcutBinding {
+    fn into_vec(self) -> Vec<String> {
+        match self {
+            Self::Single(s) => {
+                if s.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    vec![s]
+                }
+            }
+            Self::Multiple(v) => v,
+        }
+    }
+}
+
 /// Parses a `config.toml` string (sectioned or flat) into a clamped `AppSettings`.
 pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
     let doc: TomlConfigDocument =
@@ -696,6 +725,7 @@ pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
     if let Some(v) = doc.show_file_extensions { s.show_file_extensions = v; }
     if let Some(v) = doc.show_sidebar { s.show_sidebar = v; }
     if let Some(v) = doc.show_inspector { s.show_inspector = v; }
+    if let Some(v) = doc.show_file_list_scrollbar { s.show_file_list_scrollbar = v; }
     if let Some(v) = doc.show_trash_in_quick_access { s.show_trash_in_quick_access = v; }
     if let Some(v) = doc.show_sidebar_p2p_row { s.show_sidebar_p2p_row = v; }
     if let Some(v) = doc.calculate_folder_sizes { s.calculate_folder_sizes = v; }
@@ -766,6 +796,7 @@ pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
         if let Some(v) = l.show_file_extensions { s.show_file_extensions = v; }
         if let Some(v) = l.show_sidebar { s.show_sidebar = v; }
         if let Some(v) = l.show_inspector { s.show_inspector = v; }
+        if let Some(v) = l.show_file_list_scrollbar { s.show_file_list_scrollbar = v; }
         if let Some(v) = l.show_trash_in_quick_access { s.show_trash_in_quick_access = v; }
         if let Some(v) = l.show_sidebar_p2p_row { s.show_sidebar_p2p_row = v; }
         if let Some(v) = l.sidebar_section_order { s.sidebar_section_order = v; }
@@ -800,6 +831,13 @@ pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
         if let Some(v) = t.editor_command { s.editor_command = v; }
         if let Some(v) = t.quicklook_video_muted { s.quicklook_video_muted = v; }
         if let Some(v) = t.quicklook_video_volume { s.quicklook_video_volume = v; }
+    }
+
+    if let Some(kb) = doc.keybindings {
+        s.keybindings = kb
+            .into_iter()
+            .map(|(k, v)| (k, v.into_vec()))
+            .collect();
     }
 
     if let Some(net) = doc.network {
@@ -974,6 +1012,7 @@ fn apply_settings_to_toml_doc(doc: &mut DocumentMut, s: &AppSettings) {
         t["show_file_extensions"] = toml_edit::value(s.show_file_extensions);
         t["show_sidebar"] = toml_edit::value(s.show_sidebar);
         t["show_inspector"] = toml_edit::value(s.show_inspector);
+        t["show_file_list_scrollbar"] = toml_edit::value(s.show_file_list_scrollbar);
         t["show_trash_in_quick_access"] = toml_edit::value(s.show_trash_in_quick_access);
         t["show_sidebar_p2p_row"] = toml_edit::value(s.show_sidebar_p2p_row);
         t["details_col_name"] = toml_edit::value(i64::from(s.details_col_name));
@@ -1048,6 +1087,22 @@ fn apply_settings_to_toml_doc(doc: &mut DocumentMut, s: &AppSettings) {
         t["editor_command"] = toml_edit::value(s.editor_command.as_str());
         t["quicklook_video_muted"] = toml_edit::value(s.quicklook_video_muted);
         t["quicklook_video_volume"] = toml_edit::value(i64::from(s.quicklook_video_volume));
+    }
+
+    // [keybindings] — only write custom overrides so default config stays clean
+    if s.keybindings.is_empty() {
+        doc.remove("keybindings");
+    } else {
+        let mut tbl = Table::new();
+        tbl.set_implicit(false);
+        for (k, bindings) in &s.keybindings {
+            if bindings.len() == 1 {
+                tbl[k.as_str()] = toml_edit::value(bindings[0].as_str());
+            } else {
+                tbl[k.as_str()] = toml_str_array(bindings.iter().cloned());
+            }
+        }
+        doc["keybindings"] = Item::Table(tbl);
     }
 
     // [[network]]
@@ -1166,6 +1221,7 @@ show_hidden_files = false
 show_file_extensions = true
 show_sidebar = true
 show_inspector = false
+show_file_list_scrollbar = true
 show_trash_in_quick_access = true
 show_sidebar_p2p_row = false
 
@@ -1181,6 +1237,12 @@ terminal_command = "wt.exe"
 editor_command = "code"
 quicklook_video_muted = true
 quicklook_video_volume = 70
+
+# Optional keyboard shortcut overrides (live-reloaded, also editable in Settings -> Shortcuts):
+# [keybindings]
+# copy_to_opposite_pane = "f5"
+# move_to_opposite_pane = "f6"
+# refresh_pane = "ctrl-r"
 
 # Custom context-menu scripts can be placed as executables in <config_dir>/scripts/
 # OR declared explicitly below:
@@ -1353,9 +1415,10 @@ bg_base = "#1e1e2e"
     #[test]
     fn parses_trash_quick_access_toggle_and_legacy_pinned_section() {
         let parsed = parse_config_toml(
-            "[layout]\nshow_trash_in_quick_access = false\nsidebar_section_order = [\"pinned\", \"drives\", \"quick_access\"]\n",
+            "[layout]\nshow_file_list_scrollbar = false\nshow_trash_in_quick_access = false\nsidebar_section_order = [\"pinned\", \"drives\", \"quick_access\"]\n",
         )
         .unwrap();
+        assert!(!parsed.show_file_list_scrollbar);
         assert!(!parsed.show_trash_in_quick_access);
         assert_eq!(
             parsed.normalized_sidebar_order(),
@@ -1374,5 +1437,44 @@ bg_base = "#1e1e2e"
         assert_eq!(unified.quick_access_items.len(), 4);
         assert_eq!(unified.quick_access_items[1], QuickAccessItem::Pinned(PathBuf::from(r"C:\Projects")));
         assert_eq!(unified.quick_access_items[2], QuickAccessItem::Trash);
+    }
+
+    #[test]
+    fn parses_and_round_trips_custom_keybindings_section() {
+        let mut s = parse_config_toml(
+            "[keybindings]\ncopy_to_opposite_pane = \"F5\"\nmove_to_opposite_pane = [\"F6\"]\nrefresh_pane = \"Ctrl+R\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            s.effective_shortcuts(crate::ShortcutAction::CopyToOppositePane),
+            vec!["f5"]
+        );
+        assert_eq!(
+            s.effective_shortcuts(crate::ShortcutAction::MoveToOppositePane),
+            vec!["f6"]
+        );
+        assert_eq!(
+            s.effective_shortcuts(crate::ShortcutAction::RefreshPane),
+            vec!["ctrl-r"]
+        );
+        assert_eq!(s.active_shortcut_preset(), None);
+        s.apply_shortcut_preset(crate::ShortcutPreset::Commander);
+        assert_eq!(
+            s.active_shortcut_preset(),
+            Some(crate::ShortcutPreset::Commander)
+        );
+        let serialized = render_settings_preserving_comments(None, &s);
+        let reparsed = parse_config_toml(&serialized).unwrap();
+        assert_eq!(reparsed.keybindings, s.keybindings);
+
+        // Assigning F5 back to Refresh cleanly removes it from CopyToOppositePane.
+        let conflict = s
+            .assign_shortcut(crate::ShortcutAction::RefreshPane, "F5")
+            .unwrap();
+        assert_eq!(conflict, Some(crate::ShortcutAction::CopyToOppositePane));
+        assert!(
+            s.effective_shortcuts(crate::ShortcutAction::CopyToOppositePane)
+                .is_empty()
+        );
     }
 }

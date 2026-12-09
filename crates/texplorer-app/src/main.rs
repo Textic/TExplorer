@@ -19,8 +19,8 @@ use gpui_kit::{
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use texplorer_core::{
-    AppSession, AppSettings, ConfigLoadResult, DisplayArea, WindowBackdrop, WindowGeometry,
-    is_recent_self_save, resolve_window_restore,
+    AppSession, AppSettings, ConfigLoadResult, DisplayArea, ShortcutAction, WindowBackdrop,
+    WindowGeometry, is_recent_self_save, resolve_window_restore,
 };
 use texplorer_platform::{
     DefaultExplorerStatus, DirectoryWatcher, LaunchIntent, TrayCommand, TrayIconGuard,
@@ -33,11 +33,12 @@ use texplorer_platform::{
 };
 
 use crate::ui::workspace::{
-    AppCommand, AppCommandBus, CancelOrDismiss, CloseTab, CopySelected, CreateNewFolder,
-    CutSelected, DeletePermanent, DeleteToTrash, FocusAddressBar, FocusFilter, GoBack, GoForward,
-    GoUp, NewTab, NextTab, OpenBulkRename, OpenCommandPalette, OpenGlobalSearch, OpenSettings,
-    PasteItems, PrevTab, Quit, RedoActionCmd, RefreshPane, RenameSelected, SelectAllItems,
-    SwitchActivePane, ToggleHiddenFiles, ToggleInspector, ToggleSidebar, ToggleSplitPane,
+    AppCommand, AppCommandBus, CancelOrDismiss, CloseTab, CopySelected, CopyToOppositePane,
+    CreateNewFolder, CutSelected, DeletePermanent, DeleteToTrash, FocusAddressBar, FocusFilter,
+    GoBack, GoForward, GoUp, MoveToOppositePane, NewTab, NextTab, OpenBulkRename,
+    OpenCommandPalette, OpenGlobalSearch, OpenInEditor, OpenSettings, PasteItems, PrevTab, Quit,
+    RedoActionCmd, RefreshPane, RenameSelected, SelectAllItems, SwitchActivePane,
+    ToggleHiddenFiles, ToggleInspector, ToggleQuickLook, ToggleSidebar, ToggleSplitPane,
     UndoActionCmd, Workspace,
 };
 
@@ -45,6 +46,7 @@ icon_assets!(
     ExtraIcons,
     [
         ArrowLeft,
+        ArrowLeftRight,
         ArrowRight,
         ArrowUp,
         Check,
@@ -76,6 +78,7 @@ icon_assets!(
         House,
         Image,
         Key,
+        Keyboard,
         Laptop,
         LayoutGrid,
         LayoutList,
@@ -142,6 +145,109 @@ impl AssetSource for TExplorerAssets {
         items.extend(ExtraIcons.list(path)?);
         Ok(items)
     }
+}
+
+struct BaseKitKeyBindings(Vec<KeyBinding>);
+impl Global for BaseKitKeyBindings {}
+
+fn boxed_action_for(action: ShortcutAction) -> Box<dyn Action> {
+    match action {
+        ShortcutAction::NewTab => Box::new(NewTab),
+        ShortcutAction::CloseTab => Box::new(CloseTab),
+        ShortcutAction::NextTab => Box::new(NextTab),
+        ShortcutAction::PrevTab => Box::new(PrevTab),
+        ShortcutAction::ToggleSplitPane => Box::new(ToggleSplitPane),
+        ShortcutAction::SwitchActivePane => Box::new(SwitchActivePane),
+        ShortcutAction::FocusAddressBar => Box::new(FocusAddressBar),
+        ShortcutAction::GoBack => Box::new(GoBack),
+        ShortcutAction::GoForward => Box::new(GoForward),
+        ShortcutAction::GoUp => Box::new(GoUp),
+        ShortcutAction::RefreshPane => Box::new(RefreshPane),
+        ShortcutAction::SelectAllItems => Box::new(SelectAllItems),
+        ShortcutAction::CopySelected => Box::new(CopySelected),
+        ShortcutAction::CutSelected => Box::new(CutSelected),
+        ShortcutAction::PasteItems => Box::new(PasteItems),
+        ShortcutAction::CopyToOppositePane => Box::new(CopyToOppositePane),
+        ShortcutAction::MoveToOppositePane => Box::new(MoveToOppositePane),
+        ShortcutAction::CreateNewFolder => Box::new(CreateNewFolder),
+        ShortcutAction::RenameSelected => Box::new(RenameSelected),
+        ShortcutAction::DeleteToTrash => Box::new(DeleteToTrash),
+        ShortcutAction::DeletePermanent => Box::new(DeletePermanent),
+        ShortcutAction::UndoActionCmd => Box::new(UndoActionCmd),
+        ShortcutAction::RedoActionCmd => Box::new(RedoActionCmd),
+        ShortcutAction::FocusFilter => Box::new(FocusFilter),
+        ShortcutAction::OpenGlobalSearch => Box::new(OpenGlobalSearch),
+        ShortcutAction::OpenCommandPalette => Box::new(OpenCommandPalette),
+        ShortcutAction::OpenBulkRename => Box::new(OpenBulkRename),
+        ShortcutAction::OpenInEditor => Box::new(OpenInEditor),
+        ShortcutAction::ToggleSidebar => Box::new(ToggleSidebar),
+        ShortcutAction::ToggleInspector => Box::new(ToggleInspector),
+        ShortcutAction::ToggleQuickLook => Box::new(ToggleQuickLook),
+        ShortcutAction::ToggleHiddenFiles => Box::new(ToggleHiddenFiles),
+        ShortcutAction::OpenSettings => Box::new(OpenSettings),
+        ShortcutAction::CancelOrDismiss => Box::new(CancelOrDismiss),
+        ShortcutAction::Quit => Box::new(Quit),
+    }
+}
+
+/// Validates that GPUI's keymap parser accepts `keystroke` without allocating `'static` strings.
+pub fn is_valid_gpui_keystroke(keystroke: &str, cx: &App) -> bool {
+    KeyBinding::load(keystroke, Box::new(CancelOrDismiss), None, false, None, cx).is_ok()
+}
+
+fn binding_needs_non_input_context(binding: &str) -> bool {
+    matches!(
+        binding,
+        "space"
+            | "tab"
+            | "shift-tab"
+            | "backspace"
+            | "delete"
+            | "shift-delete"
+            | "insert"
+            | "home"
+            | "end"
+            | "pageup"
+            | "pagedown"
+    )
+}
+
+/// Hot-applies all workspace keyboard shortcuts from `settings` while preserving
+/// `gpui-kit`'s internal widget keybindings (text inputs, lists, etc.).
+pub fn apply_workspace_keybindings(settings: &AppSettings, cx: &mut App) {
+    let base = cx
+        .try_global::<BaseKitKeyBindings>()
+        .map(|g| g.0.clone())
+        .unwrap_or_default();
+    let workspace_ctx = KeyBindingContextPredicate::parse("TExplorerWorkspace")
+        .ok()
+        .map(Rc::new);
+    let non_input_ctx = KeyBindingContextPredicate::parse("TExplorerWorkspace && !Input")
+        .ok()
+        .map(Rc::new);
+    let mut all = Vec::with_capacity(base.len() + 56);
+    all.extend(base);
+    for action in ShortcutAction::ALL {
+        for binding in settings.effective_shortcuts(action) {
+            let ctx = if binding_needs_non_input_context(&binding) {
+                non_input_ctx.clone()
+            } else {
+                workspace_ctx.clone()
+            };
+            if let Ok(kb) = KeyBinding::load(
+                &binding,
+                boxed_action_for(action),
+                ctx,
+                false,
+                None,
+                cx,
+            ) {
+                all.push(kb);
+            }
+        }
+    }
+    cx.clear_key_bindings();
+    cx.bind_keys(all);
 }
 
 enum AppEvent {
@@ -607,6 +713,9 @@ fn main() {
         .with_assets(TExplorerAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            let base_bindings: Vec<KeyBinding> =
+                cx.key_bindings().borrow().bindings().cloned().collect();
+            cx.set_global(BaseKitKeyBindings(base_bindings));
             let initial_palette = theme::resolve_palette_with_overrides(
                 &initial_config.settings,
                 &initial_config.effective_colors,
@@ -684,43 +793,7 @@ fn main() {
             })
             .detach();
 
-            cx.bind_keys([
-                KeyBinding::new("ctrl-t", NewTab, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-w", CloseTab, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-tab", NextTab, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-shift-tab", PrevTab, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-\\", ToggleSplitPane, Some("TExplorerWorkspace")),
-                KeyBinding::new("f3", ToggleSplitPane, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-shift-s", SwitchActivePane, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-l", FocusAddressBar, Some("TExplorerWorkspace")),
-                KeyBinding::new("alt-d", FocusAddressBar, Some("TExplorerWorkspace")),
-                KeyBinding::new("alt-left", GoBack, Some("TExplorerWorkspace")),
-                KeyBinding::new("alt-right", GoForward, Some("TExplorerWorkspace")),
-                KeyBinding::new("alt-up", GoUp, Some("TExplorerWorkspace")),
-                KeyBinding::new("f5", RefreshPane, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-r", RefreshPane, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-f", FocusFilter, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-k", OpenGlobalSearch, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-shift-p", OpenCommandPalette, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-shift-r", OpenBulkRename, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-b", ToggleSidebar, Some("TExplorerWorkspace")),
-                KeyBinding::new("alt-p", ToggleInspector, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-h", ToggleHiddenFiles, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-a", SelectAllItems, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-c", CopySelected, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-x", CutSelected, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-v", PasteItems, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-z", UndoActionCmd, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-y", RedoActionCmd, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-shift-z", RedoActionCmd, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-shift-n", CreateNewFolder, Some("TExplorerWorkspace")),
-                KeyBinding::new("f2", RenameSelected, Some("TExplorerWorkspace")),
-                KeyBinding::new("delete", DeleteToTrash, Some("TExplorerWorkspace")),
-                KeyBinding::new("shift-delete", DeletePermanent, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-,", OpenSettings, Some("TExplorerWorkspace")),
-                KeyBinding::new("escape", CancelOrDismiss, Some("TExplorerWorkspace")),
-                KeyBinding::new("ctrl-q", Quit, Some("TExplorerWorkspace")),
-            ]);
+            apply_workspace_keybindings(&initial_settings, cx);
 
             let windows: Rc<RefCell<Vec<ManagedWindow>>> = Rc::new(RefCell::new(Vec::new()));
             let tray_guard: Rc<RefCell<Option<TrayIconGuard>>> = Rc::new(RefCell::new(None));
@@ -834,6 +907,7 @@ fn main() {
                                         sys_dark,
                                     );
                                     theme::apply_theme(p, &loaded.settings, cx);
+                                    apply_workspace_keybindings(&loaded.settings, cx);
                                 }
                                 let targets: Vec<(AnyWindowHandle, Entity<Workspace>)> = ev_windows
                                     .borrow()
@@ -899,6 +973,42 @@ fn main() {
                                     let _ = handle.update(cx, |_, _, cx| {
                                         ws.update(cx, |ws, cx| {
                                             ws.settings.animations = mode;
+                                            cx.notify();
+                                        });
+                                    });
+                                }
+                            }
+                            AppEvent::Command(AppCommand::SyncFileListScrollbar(visible)) => {
+                                let targets: Vec<(AnyWindowHandle, Entity<Workspace>)> = ev_windows
+                                    .borrow()
+                                    .iter()
+                                    .map(|w| (w.handle, w.workspace.clone()))
+                                    .collect();
+                                for (handle, ws) in targets {
+                                    let _ = handle.update(cx, |_, _, cx| {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.settings.show_file_list_scrollbar = visible;
+                                            cx.notify();
+                                        });
+                                    });
+                                }
+                            }
+                            AppEvent::Command(AppCommand::SyncKeybindings(keybindings)) => {
+                                let tmp = AppSettings {
+                                    keybindings: keybindings.clone(),
+                                    ..AppSettings::default()
+                                };
+                                apply_workspace_keybindings(&tmp, cx);
+                                let targets: Vec<(AnyWindowHandle, Entity<Workspace>)> = ev_windows
+                                    .borrow()
+                                    .iter()
+                                    .map(|w| (w.handle, w.workspace.clone()))
+                                    .collect();
+                                for (handle, ws) in targets {
+                                    let kb = keybindings.clone();
+                                    let _ = handle.update(cx, |_, _, cx| {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.settings.keybindings = kb;
                                             cx.notify();
                                         });
                                     });

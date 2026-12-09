@@ -8,7 +8,8 @@ use gpui_kit::{
 };
 use texplorer_core::{
     CustomScript, FileEntry, GroupBy, KnownFolder, KnownFolderKind, Location, NetworkConnection,
-    NetworkProtocol, PaneSide, SidebarSection, VolumeInfo, smb_path_matches_share, smb_share_root,
+    NetworkProtocol, PaneSide, ShortcutAction, SidebarSection, VolumeInfo, smb_path_matches_share,
+    smb_share_root,
 };
 use texplorer_disk::{DiskScanTarget, NodeId};
 use uuid::Uuid;
@@ -61,11 +62,17 @@ enum MenuRow {
     Item {
         id: &'static str,
         label: SharedString,
-        shortcut: Option<&'static str>,
+        shortcut: Option<SharedString>,
         icon: MenuIcon,
         danger: bool,
         action: MenuAction,
     },
+}
+
+fn sc(ws: &Workspace, action: ShortcutAction) -> Option<SharedString> {
+    ws.settings
+        .primary_shortcut_display(action)
+        .map(SharedString::from)
 }
 
 enum MenuIcon {
@@ -82,6 +89,8 @@ enum MenuAction {
     OpenOppositePane(Location),
     CutSelected(PaneSide),
     CopySelected(PaneSide),
+    CopyToOppositePane(PaneSide),
+    MoveToOppositePane(PaneSide),
     PasteInto(PathBuf),
     PasteAsSymlink(PaneSide, PathBuf),
     PasteAsHardlink(PaneSide, PathBuf),
@@ -327,7 +336,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 } else {
                     "Open".into()
                 },
-                shortcut: Some("Enter"),
+                shortcut: Some("Enter".into()),
                 icon: MenuIcon::Lucide(if is_archive_file {
                     LucideIcon::FileArchive
                 } else if is_dir {
@@ -353,7 +362,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
             rows.push(MenuRow::Item {
                 id: "ctx-quicklook",
                 label: "QuickLook Preview".into(),
-                shortcut: Some("Space"),
+                shortcut: sc(ws, ShortcutAction::ToggleQuickLook),
                 icon: MenuIcon::Lucide(LucideIcon::Eye),
                 danger: false,
                 action: MenuAction::QuickLook,
@@ -409,7 +418,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 rows.push(MenuRow::Item {
                     id: "ctx-cut",
                     label: "Cut".into(),
-                    shortcut: Some("Ctrl+X"),
+                    shortcut: sc(ws, ShortcutAction::CutSelected),
                     icon: MenuIcon::Lucide(LucideIcon::Scissors),
                     danger: false,
                     action: MenuAction::CutSelected(*side),
@@ -417,11 +426,29 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 rows.push(MenuRow::Item {
                     id: "ctx-copy",
                     label: "Copy".into(),
-                    shortcut: Some("Ctrl+C"),
+                    shortcut: sc(ws, ShortcutAction::CopySelected),
                     icon: MenuIcon::Lucide(LucideIcon::Copy),
                     danger: false,
                     action: MenuAction::CopySelected(*side),
                 });
+                if ws.active_tab().is_some_and(|t| t.model.split_enabled) {
+                    rows.push(MenuRow::Item {
+                        id: "ctx-copy-opposite",
+                        label: "Copy to Opposite Pane".into(),
+                        shortcut: sc(ws, ShortcutAction::CopyToOppositePane),
+                        icon: MenuIcon::Lucide(LucideIcon::Copy),
+                        danger: false,
+                        action: MenuAction::CopyToOppositePane(*side),
+                    });
+                    rows.push(MenuRow::Item {
+                        id: "ctx-move-opposite",
+                        label: "Move to Opposite Pane".into(),
+                        shortcut: sc(ws, ShortcutAction::MoveToOppositePane),
+                        icon: MenuIcon::Lucide(LucideIcon::ArrowLeftRight),
+                        danger: false,
+                        action: MenuAction::MoveToOppositePane(*side),
+                    });
+                }
                 if is_dir {
                     rows.push(MenuRow::Item {
                         id: "ctx-paste-into",
@@ -435,7 +462,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 rows.push(MenuRow::Item {
                     id: "ctx-rename",
                     label: "Rename".into(),
-                    shortcut: Some("F2"),
+                    shortcut: sc(ws, ShortcutAction::RenameSelected),
                     icon: MenuIcon::Lucide(LucideIcon::Pencil),
                     danger: false,
                     action: MenuAction::RenameEntry(*side, path_buf.clone(), entry.name.clone()),
@@ -443,7 +470,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 rows.push(MenuRow::Item {
                     id: "ctx-bulk-rename",
                     label: "Bulk Rename...".into(),
-                    shortcut: Some("Ctrl+Shift+R"),
+                    shortcut: sc(ws, ShortcutAction::OpenBulkRename),
                     icon: MenuIcon::Lucide(LucideIcon::Pencil),
                     danger: false,
                     action: MenuAction::BulkRename(*side),
@@ -554,7 +581,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 rows.push(MenuRow::Item {
                     id: "ctx-editor",
                     label: "Open in Editor".into(),
-                    shortcut: None,
+                    shortcut: sc(ws, ShortcutAction::OpenInEditor),
                     icon: MenuIcon::Lucide(LucideIcon::Code),
                     danger: false,
                     action: MenuAction::OpenEditor(path_buf.clone()),
@@ -630,11 +657,14 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                     rows.push(MenuRow::Item {
                         id: "ctx-win-shell-menu",
                         label: "Show Windows Menu".into(),
-                        shortcut: Some(if ws.settings.native_context_menu_default {
-                            "Right Click"
-                        } else {
-                            "Shift+RClick"
-                        }),
+                        shortcut: Some(
+                            if ws.settings.native_context_menu_default {
+                                "Right Click"
+                            } else {
+                                "Shift+RClick"
+                            }
+                            .into(),
+                        ),
                         icon: MenuIcon::Lucide(LucideIcon::ExternalLink),
                         danger: false,
                         action: MenuAction::ShowWindowsMenu(selected_paths),
@@ -673,7 +703,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                         "Move to Trash"
                     }
                     .into(),
-                    shortcut: Some("Del"),
+                    shortcut: sc(ws, ShortcutAction::DeleteToTrash),
                     icon: MenuIcon::Kit(IconName::Delete),
                     danger: true,
                     action: MenuAction::TrashSelected(*side),
@@ -681,7 +711,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 rows.push(MenuRow::Item {
                     id: "ctx-perm-del",
                     label: "Delete Permanently...".into(),
-                    shortcut: Some("Shift+Del"),
+                    shortcut: sc(ws, ShortcutAction::DeletePermanent),
                     icon: MenuIcon::Kit(IconName::Delete),
                     danger: true,
                     action: MenuAction::PermanentDeleteSelected(*side),
@@ -737,7 +767,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 rows.push(MenuRow::Item {
                     id: "ctx-rem-rename",
                     label: "Rename".into(),
-                    shortcut: Some("F2"),
+                    shortcut: sc(ws, ShortcutAction::RenameSelected),
                     icon: MenuIcon::Lucide(LucideIcon::Pencil),
                     danger: false,
                     action: MenuAction::RemoteRenameEntry(
@@ -764,7 +794,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                         "Delete Remote File"
                     }
                     .into(),
-                    shortcut: Some("Del"),
+                    shortcut: sc(ws, ShortcutAction::DeleteToTrash),
                     icon: MenuIcon::Kit(IconName::Delete),
                     danger: true,
                     action: MenuAction::RemoteDeleteEntry(
@@ -786,7 +816,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 MenuRow::Item {
                     id: "ctx-rem-bg-mkdir",
                     label: "New Remote Folder".into(),
-                    shortcut: Some("Ctrl+Shift+N"),
+                    shortcut: sc(ws, ShortcutAction::CreateNewFolder),
                     icon: MenuIcon::Lucide(LucideIcon::FolderPlus),
                     danger: false,
                     action: MenuAction::RemoteNewFolder(*side, *connection_id, remote_path.clone()),
@@ -794,7 +824,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 MenuRow::Item {
                     id: "ctx-rem-bg-refresh",
                     label: "Refresh".into(),
-                    shortcut: Some("F5"),
+                    shortcut: sc(ws, ShortcutAction::RefreshPane),
                     icon: MenuIcon::Lucide(LucideIcon::RefreshCw),
                     danger: false,
                     action: MenuAction::RefreshPane(*side),
@@ -836,7 +866,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 MenuRow::Item {
                     id: "ctx-bg-paste",
                     label: "Paste".into(),
-                    shortcut: Some("Ctrl+V"),
+                    shortcut: sc(ws, ShortcutAction::PasteItems),
                     icon: MenuIcon::Lucide(LucideIcon::Clipboard),
                     danger: false,
                     action: MenuAction::PasteInto(directory.clone()),
@@ -890,7 +920,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 MenuRow::Item {
                     id: "ctx-bg-new-folder",
                     label: "New Folder".into(),
-                    shortcut: Some("Ctrl+Shift+N"),
+                    shortcut: sc(ws, ShortcutAction::CreateNewFolder),
                     icon: MenuIcon::Lucide(LucideIcon::FolderPlus),
                     danger: false,
                     action: MenuAction::NewFolder(*side, directory.clone()),
@@ -907,7 +937,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 MenuRow::Item {
                     id: "ctx-bg-refresh",
                     label: "Refresh".into(),
-                    shortcut: Some("F5"),
+                    shortcut: sc(ws, ShortcutAction::RefreshPane),
                     icon: MenuIcon::Lucide(LucideIcon::RefreshCw),
                     danger: false,
                     action: MenuAction::RefreshPane(*side),
@@ -1006,11 +1036,14 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 rows.push(MenuRow::Item {
                     id: "ctx-bg-win-menu",
                     label: "Show Windows Menu".into(),
-                    shortcut: Some(if ws.settings.native_context_menu_default {
-                        "Right Click"
-                    } else {
-                        "Shift+RClick"
-                    }),
+                    shortcut: Some(
+                        if ws.settings.native_context_menu_default {
+                            "Right Click"
+                        } else {
+                            "Shift+RClick"
+                        }
+                        .into(),
+                    ),
                     icon: MenuIcon::Lucide(LucideIcon::ExternalLink),
                     danger: false,
                     action: MenuAction::ShowWindowsBgMenu(directory.clone()),
@@ -1577,7 +1610,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                         "Move to Trash"
                     }
                     .into(),
-                    shortcut: Some("Del"),
+                    shortcut: sc(ws, ShortcutAction::DeleteToTrash),
                     icon: MenuIcon::Kit(IconName::Delete),
                     danger: true,
                     action: MenuAction::DiskPromptTrash(*node_id),
@@ -1585,7 +1618,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 rows.push(MenuRow::Item {
                     id: "ctx-da-perm-delete",
                     label: "Delete Permanently...".into(),
-                    shortcut: Some("Shift+Del"),
+                    shortcut: sc(ws, ShortcutAction::DeletePermanent),
                     icon: MenuIcon::Lucide(LucideIcon::TriangleAlert),
                     danger: true,
                     action: MenuAction::DiskPromptPermanentDelete(*node_id),
@@ -1610,6 +1643,12 @@ fn execute_action(
         MenuAction::OpenOppositePane(loc) => ws.open_in_opposite_pane(loc, window, cx),
         MenuAction::CutSelected(side) => ws.copy_or_cut_selected(side, true, window, cx),
         MenuAction::CopySelected(side) => ws.copy_or_cut_selected(side, false, window, cx),
+        MenuAction::CopyToOppositePane(side) => {
+            ws.copy_or_move_to_opposite_pane(side, false, window, cx);
+        }
+        MenuAction::MoveToOppositePane(side) => {
+            ws.copy_or_move_to_opposite_pane(side, true, window, cx);
+        }
         MenuAction::PasteInto(dir) => ws.paste_clipboard_into(dir, window, cx),
         MenuAction::PasteAsSymlink(side, dir) => {
             ws.paste_clipboard_as_links(side, dir, false, window, cx);

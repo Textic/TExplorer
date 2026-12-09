@@ -6,9 +6,7 @@ use gpui_kit::{
     component::{
         Icon, IconName, Sizable as _, Size, StyledExt as _,
         button::{Button, ButtonCustomVariant, ButtonVariants as _},
-        h_flex,
-        scroll::ScrollableElement as _,
-        v_flex,
+        h_flex, v_flex,
     },
     div, prelude::*, px,
 };
@@ -186,55 +184,67 @@ pub fn render_sidebar(
             }),
         )
         .child(
-            v_flex()
+            div()
+                .id("explorer-sidebar-scroll")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scrollbar()
-                .p_2()
-                .gap_3()
-                // Primary Home / This PC item
+                .w_full()
+                .flex()
+                .flex_col()
+                .overflow_y_scroll()
+                .track_scroll(&ws.sidebar_scroll_handle)
                 .child(
-                    div()
-                        .id("sb-home")
+                    v_flex()
+                        .flex_none()
                         .w_full()
-                        .h(px(34.))
-                        .px_2p5()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .rounded(px(RADIUS_CONTROL))
-                        .cursor_pointer()
-                        .bg(if is_home {
-                            p.card_hover_bg()
-                        } else {
-                            gpui_kit::transparent_black()
-                        })
-                        .border_1()
-                        .border_color(if is_home {
-                            p.border_cut()
-                        } else {
-                            gpui_kit::transparent_black()
-                        })
-                        .hover(move |s| s.bg(p.hover_bg()))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.navigate_active_pane(Location::Home, window, cx);
-                        }))
-                        .child(Icon::new(LucideIcon::House).xsmall().text_color(
-                            if is_home {
-                                solid(p.accent_primary)
-                            } else {
-                                solid(p.text_secondary)
-                            },
-                        ))
+                        .h_auto()
+                        .min_h_full()
+                        .p_2()
+                        .gap_3()
+                        // Primary Home / This PC item
                         .child(
                             div()
-                                .text_xs()
-                                .font_semibold()
-                                .text_color(solid(p.text_primary))
-                                .child("Home"),
-                        ),
-                )
-                .children(ordered_sections),
+                                .id("sb-home")
+                                .w_full()
+                                .h(px(34.))
+                                .px_2p5()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .rounded(px(RADIUS_CONTROL))
+                                .cursor_pointer()
+                                .bg(if is_home {
+                                    p.card_hover_bg()
+                                } else {
+                                    gpui_kit::transparent_black()
+                                })
+                                .border_1()
+                                .border_color(if is_home {
+                                    p.border_cut()
+                                } else {
+                                    gpui_kit::transparent_black()
+                                })
+                                .hover(move |s| s.bg(p.hover_bg()))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.navigate_active_pane(Location::Home, window, cx);
+                                }))
+                                .child(Icon::new(LucideIcon::House).xsmall().text_color(
+                                    if is_home {
+                                        solid(p.accent_primary)
+                                    } else {
+                                        solid(p.text_secondary)
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(solid(p.text_primary))
+                                        .child("Home"),
+                                ),
+                        )
+                        .children(ordered_sections),
+                ),
         )
 }
 

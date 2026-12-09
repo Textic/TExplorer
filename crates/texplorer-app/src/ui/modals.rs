@@ -16,8 +16,9 @@ use gpui_kit::{
     div, prelude::*, px, relative,
 };
 use texplorer_core::{
-    AccentPreset, AnimationMode, IconStyle, PaneSide, QuickAccessItem, SidebarSection, SizeUnit,
-    ThemePreset, ViewMode, WindowBackdrop,
+    AccentPreset, AnimationMode, IconStyle, PaneSide, QuickAccessItem, ShortcutAction,
+    ShortcutGroup, ShortcutPreset, SidebarSection, SizeUnit, ThemePreset, ViewMode, WindowBackdrop,
+    format_shortcut_display,
 };
 use texplorer_mft::IndexServiceInstallState;
 use texplorer_platform::{DefaultExplorerStatus, DesktopAppEntry, supports_native_mica};
@@ -56,10 +57,19 @@ pub enum SettingsCategory {
     #[default]
     Appearance,
     Interface,
+    Shortcuts,
     Search,
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     Windows,
     Updates,
+}
+
+/// Active sub-tab inside `SettingsCategory::Shortcuts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShortcutsSubTab {
+    #[default]
+    All,
+    Customize,
 }
 
 impl SettingsCategory {
@@ -67,6 +77,7 @@ impl SettingsCategory {
     pub const ALL: &'static [Self] = &[
         Self::Appearance,
         Self::Interface,
+        Self::Shortcuts,
         Self::Search,
         Self::Windows,
         Self::Updates,
@@ -76,6 +87,7 @@ impl SettingsCategory {
     pub const ALL: &'static [Self] = &[
         Self::Appearance,
         Self::Interface,
+        Self::Shortcuts,
         Self::Search,
         Self::Updates,
     ];
@@ -84,6 +96,7 @@ impl SettingsCategory {
         match self {
             Self::Appearance => "set-cat-appearance",
             Self::Interface => "set-cat-interface",
+            Self::Shortcuts => "set-cat-shortcuts",
             Self::Search => "set-cat-search",
             Self::Windows => "set-cat-windows",
             Self::Updates => "set-cat-updates",
@@ -94,6 +107,7 @@ impl SettingsCategory {
         match self {
             Self::Appearance => "Appearance",
             Self::Interface => "Interface & Sidebar",
+            Self::Shortcuts => "Shortcuts",
             Self::Search => "Search & Indexing",
             Self::Windows => "Windows Integration",
             Self::Updates => "Updates & About",
@@ -104,6 +118,7 @@ impl SettingsCategory {
         match self {
             Self::Appearance => LucideIcon::Eye,
             Self::Interface => LucideIcon::LayoutList,
+            Self::Shortcuts => LucideIcon::Keyboard,
             Self::Search => LucideIcon::Search,
             Self::Windows => LucideIcon::Monitor,
             Self::Updates => LucideIcon::Download,
@@ -1623,6 +1638,33 @@ fn render_settings_card(
                         )),
                 )
                 .child(
+                    h_flex()
+                        .p_3()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .border_b_1()
+                        .border_color(solid(p.border_subtle))
+                        .child(setting_label(
+                            "File List Scrollbar",
+                            "Show a draggable vertical scrollbar in folder views (Details, Grid, Compact, and Trash).",
+                            p,
+                        ))
+                        .child(choice_pill(
+                            "ui-file-list-scrollbar",
+                            if ws.settings.show_file_list_scrollbar {
+                                "Visible"
+                            } else {
+                                "Hidden"
+                            },
+                            ws.settings.show_file_list_scrollbar,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                this.toggle_file_list_scrollbar(cx);
+                            }),
+                        )),
+                )
+                .child(
                     v_flex()
                         .p_3()
                         .gap_2()
@@ -2481,6 +2523,7 @@ fn render_settings_card(
     let active_content = match active_category {
         SettingsCategory::Appearance => appearance_section.into_any_element(),
         SettingsCategory::Interface => interface_section.into_any_element(),
+        SettingsCategory::Shortcuts => render_shortcuts_section(ws, p, cx),
         SettingsCategory::Search => search_section.into_any_element(),
         SettingsCategory::Windows => windows_section.into_any_element(),
         SettingsCategory::Updates => updates_section.into_any_element(),
@@ -2488,8 +2531,8 @@ fn render_settings_card(
 
     v_flex()
         .id("settings-modal-card")
-        .w(px(820.))
-        .h(px(560.))
+        .w(px(860.))
+        .h(px(590.))
         .bg(solid(p.bg_surface))
         .border_1()
         .border_color(solid(p.border))
@@ -2648,6 +2691,806 @@ fn render_settings_card(
                         .child(active_content),
                 ),
         )
+}
+
+fn render_shortcuts_section(
+    ws: &Workspace,
+    p: Palette,
+    cx: &mut Context<Workspace>,
+) -> gpui_kit::AnyElement {
+    let active_tab = ws.shortcuts_tab;
+    let recording = ws.recording_shortcut;
+    let custom_count = ws.settings.keybindings.len();
+    let active_preset = ws.settings.active_shortcut_preset();
+    let query_terms: Vec<String> = ws
+        .shortcuts_filter_query
+        .split_whitespace()
+        .map(|t| t.to_ascii_lowercase())
+        .collect();
+
+    let matches_query = |action: ShortcutAction| -> bool {
+        if query_terms.is_empty() {
+            return true;
+        }
+        let bindings_text = ws
+            .settings
+            .effective_shortcuts(action)
+            .into_iter()
+            .map(|b| format_shortcut_display(&b))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let hay = format!(
+            "{} {} {} {}",
+            action.group().label(),
+            action.name(),
+            action.description(),
+            bindings_text
+        )
+        .to_ascii_lowercase();
+        query_terms.iter().all(|term| hay.contains(term.as_str()))
+    };
+
+    let tab_button = |id: &'static str,
+                      label: SharedString,
+                      icon: LucideIcon,
+                      tab: ShortcutsSubTab,
+                      selected: bool| {
+        h_flex()
+            .id(id)
+            .h(px(30.))
+            .px_3()
+            .gap_1p5()
+            .items_center()
+            .rounded(px(RADIUS_CONTROL))
+            .cursor_pointer()
+            .bg(if selected {
+                soft_tint(p.accent_primary, if p.is_dark { 0.18 } else { 0.14 })
+            } else {
+                gpui_kit::transparent_black()
+            })
+            .border_1()
+            .border_color(if selected {
+                soft_tint(p.accent_primary, 0.45)
+            } else {
+                gpui_kit::transparent_black()
+            })
+            .hover(move |s| {
+                if selected {
+                    s
+                } else {
+                    s.bg(solid(p.bg_hover))
+                }
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.set_shortcuts_tab(tab, cx);
+            }))
+            .child(Icon::new(icon).xsmall().text_color(solid(if selected {
+                p.accent_primary
+            } else {
+                p.text_secondary
+            })))
+            .child(
+                div()
+                    .text_xs()
+                    .font_medium()
+                    .text_color(solid(if selected {
+                        p.text_primary
+                    } else {
+                        p.text_secondary
+                    }))
+                    .child(label),
+            )
+    };
+
+    let customize_label: SharedString = if custom_count > 0 {
+        format!("Customize ({custom_count})").into()
+    } else {
+        "Customize".into()
+    };
+
+    let mut root = v_flex()
+        .w_full()
+        .gap_3p5()
+        // Section header + two sub-tabs
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(section_heading("Keyboard Shortcuts", p))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(solid(p.text_muted))
+                                .child("Changes apply immediately and are saved to config.toml."),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .p_0p5()
+                        .gap_1()
+                        .rounded(px(RADIUS_ROW))
+                        .bg(solid(p.bg_base))
+                        .border_1()
+                        .border_color(solid(p.border_subtle))
+                        .child(tab_button(
+                            "sc-tab-all",
+                            "All Shortcuts".into(),
+                            LucideIcon::List,
+                            ShortcutsSubTab::All,
+                            active_tab == ShortcutsSubTab::All,
+                        ))
+                        .child(tab_button(
+                            "sc-tab-customize",
+                            customize_label,
+                            LucideIcon::Keyboard,
+                            ShortcutsSubTab::Customize,
+                            active_tab == ShortcutsSubTab::Customize,
+                        )),
+                ),
+        )
+        // Shared search/filter bar
+        .child(
+            h_flex()
+                .w_full()
+                .h(px(34.))
+                .px_2p5()
+                .gap_2()
+                .items_center()
+                .rounded(px(RADIUS_CONTROL))
+                .bg(solid(p.bg_base))
+                .border_1()
+                .border_color(solid(p.border_subtle))
+                .child(
+                    Icon::new(LucideIcon::Search)
+                        .xsmall()
+                        .text_color(solid(p.text_muted)),
+                )
+                .child(
+                    full_hit_input(
+                        "sc-filter-input-hit",
+                        &ws.shortcuts_filter_input,
+                        Input::new(&ws.shortcuts_filter_input)
+                            .with_size(Size::XSmall)
+                            .appearance(false),
+                    )
+                    .flex_1()
+                    .min_w_0(),
+                )
+                .when(!ws.shortcuts_filter_query.is_empty(), |el| {
+                    el.child(
+                        Button::new("sc-filter-clear")
+                            .with_size(Size::XSmall)
+                            .ghost()
+                            .icon(LucideIcon::X)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.shortcuts_filter_query.clear();
+                                this.shortcuts_filter_input.update(cx, |st, cx| {
+                                    st.set_value("", window, cx);
+                                });
+                                cx.notify();
+                            })),
+                    )
+                }),
+        );
+
+    // Live recording banner or last assignment/conflict notice
+    if let Some(target_action) = recording {
+        let prompt: SharedString = format!(
+            "Press the new shortcut for \"{}\" now — or press Esc to cancel.",
+            target_action.name()
+        )
+        .into();
+        root = root.child(
+            h_flex()
+                .w_full()
+                .px_3()
+                .py_2()
+                .gap_2()
+                .items_center()
+                .justify_between()
+                .rounded(px(RADIUS_CONTROL))
+                .bg(soft_tint(p.accent_primary, if p.is_dark { 0.16 } else { 0.11 }))
+                .border_1()
+                .border_color(solid(p.accent_primary))
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Icon::new(LucideIcon::Keyboard)
+                                .xsmall()
+                                .text_color(solid(p.accent_primary)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(solid(p.text_primary))
+                                .child(prompt),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("sc-cancel-recording")
+                        .flex_shrink_0()
+                        .px_2()
+                        .py_0p5()
+                        .rounded(px(RADIUS_CONTROL))
+                        .cursor_pointer()
+                        .bg(solid(p.bg_surface))
+                        .border_1()
+                        .border_color(solid(p.border_subtle))
+                        .text_xs()
+                        .text_color(solid(p.text_secondary))
+                        .hover(move |s| {
+                            s.bg(solid(p.bg_hover)).text_color(solid(p.text_primary))
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.cancel_recording_shortcut(cx);
+                        }))
+                        .child("Cancel"),
+                ),
+        );
+    } else if let Some((ref msg, is_err)) = ws.shortcut_notice {
+        let tint_hex = if is_err {
+            p.status_error
+        } else {
+            p.accent_primary
+        };
+        let msg_clone = msg.clone();
+        root = root.child(
+            h_flex()
+                .w_full()
+                .px_3()
+                .py_2()
+                .gap_2()
+                .items_center()
+                .justify_between()
+                .rounded(px(RADIUS_CONTROL))
+                .bg(soft_tint(tint_hex, if p.is_dark { 0.14 } else { 0.10 }))
+                .border_1()
+                .border_color(soft_tint(tint_hex, 0.40))
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Icon::new(if is_err {
+                                LucideIcon::TriangleAlert
+                            } else {
+                                LucideIcon::Check
+                            })
+                            .xsmall()
+                            .text_color(solid(tint_hex)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(solid(p.text_primary))
+                                .child(msg_clone),
+                        ),
+                )
+                .child(
+                    Button::new("sc-dismiss-notice")
+                        .with_size(Size::XSmall)
+                        .ghost()
+                        .icon(LucideIcon::X)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.shortcut_notice = None;
+                            cx.notify();
+                        })),
+                ),
+        );
+    }
+
+    // Presets card (shown on Customize tab)
+    if active_tab == ShortcutsSubTab::Customize {
+        let preset_subtitle: SharedString = match active_preset {
+            Some(preset) => preset.description().into(),
+            None => format!(
+                "{custom_count} customized binding(s). Pick a preset or edit individual rows below."
+            )
+            .into(),
+        };
+        root = root.child(
+            v_flex()
+                .w_full()
+                .p_3()
+                .gap_2p5()
+                .rounded(px(RADIUS_ROW))
+                .bg(solid(p.bg_base))
+                .border_1()
+                .border_color(solid(p.border_subtle))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(setting_label_shared("Keymap Presets", preset_subtitle, p))
+                        .when(custom_count > 0, |el| {
+                            el.child(
+                                div()
+                                    .id("sc-reset-all")
+                                    .flex_shrink_0()
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded(px(RADIUS_CONTROL))
+                                    .cursor_pointer()
+                                    .bg(solid(p.bg_surface))
+                                    .border_1()
+                                    .border_color(solid(p.border_subtle))
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(solid(p.text_secondary))
+                                    .hover(move |s| {
+                                        s.bg(solid(p.bg_hover)).text_color(solid(p.text_primary))
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.reset_all_shortcuts(cx);
+                                    }))
+                                    .child("Reset All"),
+                            )
+                        }),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .flex_wrap()
+                        .gap_2()
+                        .children(ShortcutPreset::ALL.into_iter().map(|preset| {
+                            let id = match preset {
+                                ShortcutPreset::WindowsDefault => "sc-preset-win",
+                                ShortcutPreset::Commander => "sc-preset-commander",
+                            };
+                            choice_pill(
+                                id,
+                                preset.label(),
+                                active_preset == Some(preset),
+                                p,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.apply_shortcut_preset(preset, cx);
+                                }),
+                            )
+                        })),
+                ),
+        );
+    }
+
+    let mut rendered_any_group = false;
+    for group in ShortcutGroup::ALL {
+        let actions: Vec<ShortcutAction> = ShortcutAction::ALL
+            .into_iter()
+            .filter(|&a| a.group() == group && matches_query(a))
+            .collect();
+        if actions.is_empty() {
+            continue;
+        }
+        rendered_any_group = true;
+
+        let mut group_card = v_flex()
+            .w_full()
+            .rounded(px(RADIUS_ROW))
+            .bg(solid(p.bg_base))
+            .border_1()
+            .border_color(solid(p.border_subtle))
+            .overflow_hidden()
+            // Group header strip
+            .child(
+                h_flex()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .items_center()
+                    .justify_between()
+                    .bg(solid(p.bg_elevated))
+                    .border_b_1()
+                    .border_color(solid(p.border_subtle))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(solid(p.text_primary))
+                            .child(group.label()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(solid(p.text_muted))
+                            .child(format!("{} actions", actions.len())),
+                    ),
+            );
+
+        // Column headers tailored to the active sub-tab
+        group_card = match active_tab {
+            ShortcutsSubTab::All => group_card.child(
+                h_flex()
+                    .w_full()
+                    .px_3()
+                    .py_1p5()
+                    .gap_2p5()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(solid(p.border_subtle))
+                    .child(
+                        div()
+                            .w(px(164.))
+                            .flex_shrink_0()
+                            .text_size(px(11.))
+                            .font_semibold()
+                            .text_color(solid(p.text_muted))
+                            .child("NAME"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(11.))
+                            .font_semibold()
+                            .text_color(solid(p.text_muted))
+                            .child("WHAT IT DOES"),
+                    )
+                    .child(
+                        div()
+                            .w(px(148.))
+                            .flex_shrink_0()
+                            .text_right()
+                            .text_size(px(11.))
+                            .font_semibold()
+                            .text_color(solid(p.text_muted))
+                            .child("CURRENT SHORTCUT"),
+                    ),
+            ),
+            ShortcutsSubTab::Customize => group_card.child(
+                h_flex()
+                    .w_full()
+                    .px_3()
+                    .py_1p5()
+                    .gap_2p5()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(solid(p.border_subtle))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(11.))
+                            .font_semibold()
+                            .text_color(solid(p.text_muted))
+                            .child("NAME"),
+                    )
+                    .child(
+                        div()
+                            .w(px(152.))
+                            .flex_shrink_0()
+                            .text_size(px(11.))
+                            .font_semibold()
+                            .text_color(solid(p.text_muted))
+                            .child("CURRENT SHORTCUT"),
+                    )
+                    .child(
+                        div()
+                            .w(px(186.))
+                            .flex_shrink_0()
+                            .text_right()
+                            .text_size(px(11.))
+                            .font_semibold()
+                            .text_color(solid(p.text_muted))
+                            .child("ASSIGN"),
+                    ),
+            ),
+        };
+
+        let row_count = actions.len();
+        for (idx, action) in actions.into_iter().enumerate() {
+            let is_last = idx + 1 == row_count;
+            let bindings = ws.settings.effective_shortcuts(action);
+            let is_custom = ws.settings.is_shortcut_customized(action);
+            let is_recording = recording == Some(action);
+
+            let row = match active_tab {
+                ShortcutsSubTab::All => h_flex()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .gap_2p5()
+                    .items_center()
+                    .when(!is_last, |el| {
+                        el.border_b_1().border_color(solid(p.border_subtle))
+                    })
+                    .child(
+                        h_flex()
+                            .w(px(164.))
+                            .flex_shrink_0()
+                            .gap_1p5()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(solid(p.text_primary))
+                                    .child(action.name()),
+                            )
+                            .when(is_custom, |el| {
+                                el.child(
+                                    div()
+                                        .w(px(5.))
+                                        .h(px(5.))
+                                        .flex_shrink_0()
+                                        .rounded(px(999.))
+                                        .bg(solid(p.accent_primary)),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(solid(p.text_muted))
+                            .child(action.description()),
+                    )
+                    .child(
+                        h_flex()
+                            .w(px(148.))
+                            .flex_shrink_0()
+                            .flex_wrap()
+                            .justify_end()
+                            .gap_1()
+                            .child(render_shortcut_badges(&bindings, p)),
+                    ),
+                ShortcutsSubTab::Customize => {
+                    let row_id = action as usize;
+                    let has_bindings = !bindings.is_empty();
+                    h_flex()
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .gap_2p5()
+                        .items_center()
+                        .bg(if is_recording {
+                            soft_tint(p.accent_primary, if p.is_dark { 0.10 } else { 0.08 })
+                        } else {
+                            gpui_kit::transparent_black()
+                        })
+                        .when(!is_last, |el| {
+                            el.border_b_1().border_color(solid(p.border_subtle))
+                        })
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1p5()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_medium()
+                                        .text_color(solid(p.text_primary))
+                                        .child(action.name()),
+                                )
+                                .when(is_custom, |el| {
+                                    el.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .px_1p5()
+                                            .py(px(1.))
+                                            .rounded(px(3.))
+                                            .bg(soft_tint(
+                                                p.accent_primary,
+                                                if p.is_dark { 0.16 } else { 0.12 },
+                                            ))
+                                            .text_size(px(10.))
+                                            .font_medium()
+                                            .text_color(solid(p.accent_primary))
+                                            .child("Custom"),
+                                    )
+                                }),
+                        )
+                        .child(
+                            h_flex()
+                                .w(px(152.))
+                                .flex_shrink_0()
+                                .flex_wrap()
+                                .gap_1()
+                                .child(render_shortcut_badges(&bindings, p)),
+                        )
+                        .child(
+                            h_flex()
+                                .w(px(186.))
+                                .flex_shrink_0()
+                                .justify_end()
+                                .items_center()
+                                .gap_1()
+                                .when(!action.is_customizable(), |el| {
+                                    el.child(
+                                        div()
+                                            .px_2()
+                                            .py_0p5()
+                                            .rounded(px(RADIUS_CONTROL))
+                                            .bg(solid(p.bg_surface))
+                                            .border_1()
+                                            .border_color(solid(p.border_subtle))
+                                            .text_size(px(11.))
+                                            .text_color(solid(p.text_muted))
+                                            .child("Reserved"),
+                                    )
+                                })
+                                .when(action.is_customizable(), |el| {
+                                    el.child(
+                                        div()
+                                            .id(("sc-assign", row_id))
+                                            .h(px(26.))
+                                            .px_2p5()
+                                            .flex()
+                                            .items_center()
+                                            .rounded(px(RADIUS_CONTROL))
+                                            .cursor_pointer()
+                                            .bg(if is_recording {
+                                                soft_tint(p.accent_primary, 0.22)
+                                            } else {
+                                                solid(p.bg_surface)
+                                            })
+                                            .border_1()
+                                            .border_color(if is_recording {
+                                                solid(p.accent_primary)
+                                            } else {
+                                                solid(p.border_subtle)
+                                            })
+                                            .text_xs()
+                                            .font_medium()
+                                            .text_color(if is_recording {
+                                                solid(p.accent_primary)
+                                            } else {
+                                                solid(p.text_primary)
+                                            })
+                                            .hover(move |s| {
+                                                if is_recording {
+                                                    s
+                                                } else {
+                                                    s.bg(solid(p.bg_hover))
+                                                        .border_color(solid(p.border))
+                                                }
+                                            })
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.begin_recording_shortcut(action, window, cx);
+                                            }))
+                                            .child(if is_recording {
+                                                "Press keys..."
+                                            } else {
+                                                "Assign"
+                                            }),
+                                    )
+                                    .when(has_bindings && !is_recording, |el| {
+                                        el.child(
+                                            div()
+                                                .id(("sc-clear", row_id))
+                                                .w(px(26.))
+                                                .h(px(26.))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(px(RADIUS_CONTROL))
+                                                .cursor_pointer()
+                                                .bg(solid(p.bg_surface))
+                                                .border_1()
+                                                .border_color(solid(p.border_subtle))
+                                                .hover(move |s| {
+                                                    s.bg(soft_tint(p.status_error, 0.14))
+                                                        .border_color(soft_tint(
+                                                            p.status_error,
+                                                            0.45,
+                                                        ))
+                                                })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.clear_shortcut_action(action, cx);
+                                                }))
+                                                .child(
+                                                    Icon::new(LucideIcon::X)
+                                                        .xsmall()
+                                                        .text_color(solid(p.text_secondary)),
+                                                ),
+                                        )
+                                    })
+                                    .when(is_custom && !is_recording, |el| {
+                                        el.child(
+                                            div()
+                                                .id(("sc-reset", row_id))
+                                                .w(px(26.))
+                                                .h(px(26.))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(px(RADIUS_CONTROL))
+                                                .cursor_pointer()
+                                                .bg(solid(p.bg_surface))
+                                                .border_1()
+                                                .border_color(solid(p.border_subtle))
+                                                .hover(move |s| {
+                                                    s.bg(solid(p.bg_hover))
+                                                        .border_color(solid(p.border))
+                                                })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.reset_shortcut_action(action, cx);
+                                                }))
+                                                .child(
+                                                    Icon::new(LucideIcon::Undo2)
+                                                        .xsmall()
+                                                        .text_color(solid(p.text_secondary)),
+                                                ),
+                                        )
+                                    })
+                                }),
+                        )
+                }
+            };
+
+            group_card = group_card.child(row);
+        }
+
+        root = root.child(group_card);
+    }
+
+    if !rendered_any_group {
+        root = root.child(
+            div()
+                .w_full()
+                .py_8()
+                .text_center()
+                .text_xs()
+                .text_color(solid(p.text_muted))
+                .child("No shortcuts match your filter."),
+        );
+    }
+
+    root.into_any_element()
+}
+
+fn render_shortcut_badges(bindings: &[String], p: Palette) -> impl IntoElement {
+    if bindings.is_empty() {
+        return div()
+            .text_xs()
+            .text_color(solid(p.text_muted))
+            .child("Unassigned")
+            .into_any_element();
+    }
+    h_flex()
+        .flex_wrap()
+        .gap_1()
+        .children(bindings.iter().map(|raw| {
+            let label: SharedString = format_shortcut_display(raw).into();
+            div()
+                .px_1p5()
+                .py(px(2.))
+                .rounded(px(RADIUS_CONTROL))
+                .bg(solid(p.bg_elevated))
+                .border_1()
+                .border_color(solid(p.border_subtle))
+                .text_size(px(11.))
+                .font_medium()
+                .text_color(solid(p.text_primary))
+                .child(label)
+        }))
+        .into_any_element()
 }
 
 fn section_heading(text: &'static str, p: Palette) -> impl IntoElement {

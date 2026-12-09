@@ -3,10 +3,12 @@ use std::path::PathBuf;
 
 use gpui_kit::{
     Context, ExternalDragPayload, ExternalPaths, FileDragPaths, MouseButton, MouseDownEvent,
-    ObjectFit, Pixels, Point, Render, SharedString, Window,
+    ObjectFit, Pixels, Point, Render, SharedString, UniformListScrollHandle, Window,
     assets::IconName as LucideIcon,
     component::{
-        Icon, Sizable as _, Size, StyledExt as _, h_flex, scroll::ScrollableElement as _, v_flex,
+        Icon, Sizable as _, Size, StyledExt as _, h_flex,
+        scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode},
+        v_flex,
     },
     div, img, prelude::*, px, uniform_list,
 };
@@ -24,6 +26,7 @@ use crate::ui::motion::{DURATION_MICRO, animate_bar_reveal, animate_fade_in};
 use crate::ui::workspace::{ColumnDivider, Workspace, is_valid_internal_drop_target};
 
 pub const LIST_MARQUEE_GUTTER_PX: f32 = 44.0;
+pub const FILE_LIST_SCROLLBAR_STRIP_PX: f32 = 16.0;
 pub const DETAILS_DRAG_MIN_NAME_PX: f32 = 96.0;
 const DETAILS_MIN_NAME_PX: f32 = 160.0;
 const DETAILS_MIN_MODIFIED_PX: f32 = 118.0;
@@ -950,15 +953,11 @@ pub fn render_trash_view(
                 )
                 .into_any_element()
         } else {
-            v_flex()
-                .id("trash-items-scroll")
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .overflow_y_scrollbar()
-                .p_2()
-                .gap_1()
-                .children(ws.trash_items.iter().enumerate().map(|(i, item)| {
+            let trash_rows: Vec<_> = ws
+                .trash_items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| {
                     let name: SharedString = item.name.clone().into();
                     let orig_dir: SharedString =
                         item.original_parent.to_string_lossy().into_owned().into();
@@ -1042,8 +1041,41 @@ pub fn render_trash_view(
                                         })),
                                 ),
                         )
-                }))
-                .into_any_element()
+                })
+                .collect();
+
+            if ws.settings.show_file_list_scrollbar {
+                v_flex()
+                    .id("trash-items-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scrollbar()
+                    .p_2()
+                    .gap_1()
+                    .children(trash_rows)
+                    .into_any_element()
+            } else {
+                div()
+                    .id("trash-items-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .child(
+                        v_flex()
+                            .flex_none()
+                            .w_full()
+                            .h_auto()
+                            .min_h_full()
+                            .p_2()
+                            .gap_1()
+                            .children(trash_rows),
+                    )
+                    .into_any_element()
+            }
         })
 }
 
@@ -1297,30 +1329,44 @@ pub fn render_details_view(
             )
             .into_any_element()
         } else {
+            let show_scrollbar = ws.settings.show_file_list_scrollbar;
             div()
                 .relative()
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                        this.begin_marquee_selection(side, ev, window, cx);
-                    }),
-                )
                 .child(
-                    uniform_list(
-                        list_id,
-                        row_count,
-                        cx.processor(move |this, range: Range<usize>, _window, cx| {
-                            render_details_rows(this, side, range, cx)
+                    div()
+                        .relative()
+                        .size_full()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                                this.begin_marquee_selection(side, ev, window, cx);
+                            }),
+                        )
+                        .child(
+                            uniform_list(
+                                list_id,
+                                row_count,
+                                cx.processor(move |this, range: Range<usize>, _window, cx| {
+                                    render_details_rows(this, side, range, cx)
+                                }),
+                            )
+                            .track_scroll(&pane_ui.scroll_handle)
+                            .size_full(),
+                        )
+                        .when_some(ws.active_marquee_rect(side), |el, (l, t, w, h)| {
+                            el.child(render_marquee_overlay(l, t, w, h, p))
                         }),
-                    )
-                    .track_scroll(&pane_ui.scroll_handle)
-                    .size_full(),
                 )
-                .when_some(ws.active_marquee_rect(side), |el, (l, t, w, h)| {
-                    el.child(render_marquee_overlay(l, t, w, h, p))
+                .when(show_scrollbar, |el| {
+                    el.child(render_file_list_scrollbar(
+                        side,
+                        "file-sb-details",
+                        &pane_ui.scroll_handle,
+                        p,
+                    ))
                 })
                 .into_any_element()
         })
@@ -1833,10 +1879,9 @@ pub fn render_grid_view(
             let icon_glyph = (tile_size * 0.26).round().clamp(18.0, 46.0);
             let unit = ws.settings.size_unit;
 
-            v_flex()
+            let grouped_scroll = v_flex()
                 .id((list_id, 99usize))
                 .size_full()
-                .overflow_y_scroll()
                 .py_1()
                 .children(grouped.into_iter().take(240).enumerate().map(|(g_idx, grow)| match grow {
                     GridDisplayRow::GroupHeader { label, count } => {
@@ -1972,33 +2017,51 @@ pub fn render_grid_view(
                             .children((0..pad_count).map(|_| div().flex_1().min_w_0()))
                             .into_any_element()
                     }
-                }))
-                .into_any_element()
+                }));
+            if ws.settings.show_file_list_scrollbar {
+                grouped_scroll.overflow_y_scrollbar().into_any_element()
+            } else {
+                grouped_scroll.overflow_y_scroll().into_any_element()
+            }
         } else {
+            let show_scrollbar = ws.settings.show_file_list_scrollbar;
             div()
                 .relative()
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                        this.begin_marquee_selection(side, ev, window, cx);
-                    }),
-                )
                 .child(
-                    uniform_list(
-                        list_id,
-                        row_count,
-                        cx.processor(move |this, range: Range<usize>, _window, cx| {
-                            render_grid_rows(this, side, cols, range, cx)
+                    div()
+                        .relative()
+                        .size_full()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                                this.begin_marquee_selection(side, ev, window, cx);
+                            }),
+                        )
+                        .child(
+                            uniform_list(
+                                list_id,
+                                row_count,
+                                cx.processor(move |this, range: Range<usize>, _window, cx| {
+                                    render_grid_rows(this, side, cols, range, cx)
+                                }),
+                            )
+                            .track_scroll(&pane_ui.scroll_handle)
+                            .size_full(),
+                        )
+                        .when_some(ws.active_marquee_rect(side), |el, (l, t, w, h)| {
+                            el.child(render_marquee_overlay(l, t, w, h, p))
                         }),
-                    )
-                    .track_scroll(&pane_ui.scroll_handle)
-                    .size_full(),
                 )
-                .when_some(ws.active_marquee_rect(side), |el, (l, t, w, h)| {
-                    el.child(render_marquee_overlay(l, t, w, h, p))
+                .when(show_scrollbar, |el| {
+                    el.child(render_file_list_scrollbar(
+                        side,
+                        "file-sb-grid",
+                        &pane_ui.scroll_handle,
+                        p,
+                    ))
                 })
                 .into_any_element()
         })
@@ -2421,34 +2484,107 @@ pub fn render_compact_view(
             )
             .into_any_element()
         } else {
+            let show_scrollbar = ws.settings.show_file_list_scrollbar;
             div()
                 .relative()
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                        this.begin_marquee_selection(side, ev, window, cx);
-                    }),
-                )
                 .child(
-                    uniform_list(
-                        list_id,
-                        row_count,
-                        cx.processor(move |this, range: Range<usize>, _window, cx| {
-                            render_compact_rows(this, side, range, cx)
+                    div()
+                        .relative()
+                        .size_full()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                                this.begin_marquee_selection(side, ev, window, cx);
+                            }),
+                        )
+                        .child(
+                            uniform_list(
+                                list_id,
+                                row_count,
+                                cx.processor(move |this, range: Range<usize>, _window, cx| {
+                                    render_compact_rows(this, side, range, cx)
+                                }),
+                            )
+                            .track_scroll(&pane_ui.scroll_handle)
+                            .size_full(),
+                        )
+                        .when_some(ws.active_marquee_rect(side), |el, (l, t, w, h)| {
+                            el.child(render_marquee_overlay(l, t, w, h, p))
                         }),
-                    )
-                    .track_scroll(&pane_ui.scroll_handle)
-                    .size_full(),
                 )
-                .when_some(ws.active_marquee_rect(side), |el, (l, t, w, h)| {
-                    el.child(render_marquee_overlay(l, t, w, h, p))
+                .when(show_scrollbar, |el| {
+                    el.child(render_file_list_scrollbar(
+                        side,
+                        "file-sb-compact",
+                        &pane_ui.scroll_handle,
+                        p,
+                    ))
                 })
                 .into_any_element()
         })
         .into_any_element()
+}
+
+fn render_file_list_scrollbar(
+    side: PaneSide,
+    view_tag: &'static str,
+    scroll_handle: &UniformListScrollHandle,
+    p: Palette,
+) -> impl IntoElement {
+    let id_slot: usize = match side {
+        PaneSide::Left => 0,
+        PaneSide::Right => 1,
+    };
+    let thumb_idle = soft_tint(p.text_muted, if p.is_dark { 0.36 } else { 0.32 });
+    let thumb_hover = soft_tint(p.text_secondary, if p.is_dark { 0.62 } else { 0.56 });
+    let thumb_active = solid(p.accent_primary);
+    let track_hover = soft_tint(p.text_muted, if p.is_dark { 0.08 } else { 0.06 });
+
+    Scrollbar::vertical(scroll_handle)
+        .id((view_tag, id_slot))
+        .mode(ScrollbarMode::Always)
+        .styles(move |styles| {
+            styles
+                .track(|s| {
+                    s.bg(gpui_kit::transparent_black())
+                        .border_color(gpui_kit::transparent_black())
+                        .width(px(FILE_LIST_SCROLLBAR_STRIP_PX))
+                })
+                .track_hover(|s| {
+                    s.bg(track_hover)
+                        .border_color(gpui_kit::transparent_black())
+                        .width(px(FILE_LIST_SCROLLBAR_STRIP_PX))
+                })
+                .track_active(|s| {
+                    s.bg(track_hover)
+                        .border_color(gpui_kit::transparent_black())
+                        .width(px(FILE_LIST_SCROLLBAR_STRIP_PX))
+                })
+                .thumb(|s| {
+                    s.bg(thumb_idle)
+                        .width(px(6.))
+                        .inset(px(4.))
+                        .radius(px(4.))
+                        .min_length(px(36.))
+                })
+                .thumb_hover(|s| {
+                    s.bg(thumb_hover)
+                        .width(px(8.))
+                        .inset(px(4.))
+                        .radius(px(4.))
+                        .min_length(px(36.))
+                })
+                .thumb_active(|s| {
+                    s.bg(thumb_active)
+                        .width(px(8.))
+                        .inset(px(4.))
+                        .radius(px(4.))
+                        .min_length(px(36.))
+                })
+        })
 }
 
 fn render_marquee_overlay(

@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,9 +10,9 @@ use futures_channel::mpsc::{UnboundedSender, unbounded};
 use futures_util::StreamExt as _;
 use gpui_kit::{
     Bounds, ClipboardItem, Context, DragMoveEvent, Entity, FocusHandle, Focusable, Global,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
-    Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, ScrollStrategy, SharedString,
-    Subscription, UniformListScrollHandle, Window, WindowBounds,
+    KeyDownEvent, Keystroke, KeystrokeEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, NavigationDirection, Pixels, Point, RenderImage, ScrollEvent, ScrollHandle,
+    ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, WindowBounds,
     base::PresencePhase,
     component::{
         Sizable as _, Size, StyledExt as _,
@@ -27,13 +27,13 @@ use gpui_kit::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use texplorer_core::{
     AccentPreset, AnimationMode, AppSession, AppSettings, ColorOverrides, ConfigLoadResult,
-    CustomScript,
-    DetailsDisplayRow, FileEntry, FileKind, GroupBy, IconStyle, KnownFolder, KnownFolderKind,
-    Location, NetworkConnection, NetworkProtocol, PaneSide, ParsedNetworkUri, QuickAccessItem,
-    SavedPaneState, SavedTabState, SearchScope, SidebarSection, SizeUnit, SortColumn, SortSpec, SshAuthMode,
-    TabModel, ThemePreset, ViewMode, VolumeInfo, WindowBackdrop, WindowGeometry, join_remote_path,
-    normalize_remote_path, normalize_smb_share_path, parse_network_uri, smb_path_matches_share,
-    smb_server_host, smb_share_root, sort_entries,
+    CustomScript, DetailsDisplayRow, FileEntry, FileKind, GroupBy, IconStyle, KnownFolder,
+    KnownFolderKind, Location, NetworkConnection, NetworkProtocol, PaneSide, ParsedNetworkUri,
+    QuickAccessItem, SavedPaneState, SavedTabState, SearchScope, ShortcutAction, ShortcutPreset,
+    SidebarSection, SizeUnit, SortColumn, SortSpec, SshAuthMode, TabModel, ThemePreset, ViewMode,
+    VolumeInfo, WindowBackdrop, WindowGeometry, format_shortcut_display, join_remote_path,
+    normalize_live_keystroke, normalize_remote_path, normalize_smb_share_path, parse_network_uri,
+    smb_path_matches_share, smb_server_host, smb_share_root, sort_entries,
 };
 use texplorer_disk::{
     DiskScanEvent, DiskScanTarget, DiskSortColumn, NodeId, spawn_disk_scan,
@@ -103,7 +103,8 @@ use crate::ui::global_search::{GlobalSearchState, render_global_search_modal};
 use crate::ui::header::render_header;
 use crate::ui::inspector::{HashInspectState, render_inspector};
 use crate::ui::modals::{
-    ActiveModal, ArchivePasswordRetry, SettingsCategory, TextPromptKind, render_active_modal,
+    ActiveModal, ArchivePasswordRetry, SettingsCategory, ShortcutsSubTab, TextPromptKind,
+    render_active_modal,
 };
 use crate::ui::motion::{
     animate_slide_up_fade, animate_spring_bottom, resolve_mode, sample_panel_presence,
@@ -116,8 +117,8 @@ use crate::ui::quicklook::render_quicklook_modal;
 use crate::ui::sidebar::render_sidebar;
 use crate::ui::transfers::{render_conflict_modal, render_transfer_drawer};
 use crate::ui::views::{
-    DETAILS_DRAG_MIN_NAME_PX, DraggedArchiveEntries, DraggedEntries, LIST_MARQUEE_GUTTER_PX,
-    compute_details_column_layout,
+    DETAILS_DRAG_MIN_NAME_PX, DraggedArchiveEntries, DraggedEntries, FILE_LIST_SCROLLBAR_STRIP_PX,
+    LIST_MARQUEE_GUTTER_PX, compute_details_column_layout,
 };
 use crate::updater::{
     self, REPO_URL, StagedUpdate, UpdateInfo, UpdateState, open_url_in_browser,
@@ -142,13 +143,17 @@ gpui_kit::actions!(
         OpenGlobalSearch,
         OpenCommandPalette,
         OpenBulkRename,
+        OpenInEditor,
         ToggleSidebar,
         ToggleInspector,
+        ToggleQuickLook,
         ToggleHiddenFiles,
         SelectAllItems,
         CopySelected,
         CutSelected,
         PasteItems,
+        CopyToOppositePane,
+        MoveToOppositePane,
         UndoActionCmd,
         RedoActionCmd,
         CreateNewFolder,
@@ -192,6 +197,10 @@ pub enum AppCommand {
     SyncGridItemSize(u16),
     /// Synchronizes UI animation mode across all open windows.
     SyncAnimations(AnimationMode),
+    /// Synchronizes draggable file list scrollbar visibility across all open windows.
+    SyncFileListScrollbar(bool),
+    /// Synchronizes custom keyboard shortcuts across all open windows.
+    SyncKeybindings(BTreeMap<String, Vec<String>>),
     /// Triggers a full reload of `config.toml` + `theme_file` across all open windows.
     ReloadConfigFromDisk,
     /// Forces a clean exit (bypassing hide-to-tray on `on_window_should_close`).
@@ -572,11 +581,19 @@ pub struct Workspace {
     pub context_menu: Option<ContextMenuState>,
     pub active_modal: Option<ActiveModal>,
     pub settings_category: SettingsCategory,
+    pub shortcuts_tab: ShortcutsSubTab,
+    pub shortcuts_filter_input: Entity<InputState>,
+    pub shortcuts_filter_query: String,
+    pub recording_shortcut: Option<ShortcutAction>,
+    pub shortcut_notice: Option<(SharedString, bool)>,
+    _shortcuts_filter_sub: Subscription,
+    _shortcut_record_sub: Subscription,
     sidebar_width_px: f32,
     inspector_width_px: f32,
     sidebar_ever_toggled: bool,
     inspector_ever_toggled: bool,
     pub sidebar_sections_toggled: HashSet<SidebarSection>,
+    pub sidebar_scroll_handle: ScrollHandle,
     pub backdrop_slider_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     backdrop_slider_dragging: bool,
     pub(crate) titlebar_drag_armed: bool,
@@ -795,6 +812,57 @@ impl Workspace {
             },
         );
 
+        let shortcuts_filter_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Filter shortcuts by name, action, or key...")
+        });
+        let shortcuts_filter_sub = cx.subscribe_in(
+            &shortcuts_filter_input,
+            window,
+            |this, state, ev: &InputEvent, _window, cx| match ev {
+                InputEvent::Change => {
+                    this.shortcuts_filter_query = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+                InputEvent::Focus if this.recording_shortcut.take().is_some() => {
+                    cx.notify();
+                }
+                _ => {}
+            },
+        );
+        let target_window = Window::window_handle(window);
+        let weak_ws = cx.entity().downgrade();
+        let shortcut_record_sub = cx.intercept_keystrokes(move |ev: &KeystrokeEvent, win, cx| {
+            if Window::window_handle(win) != target_window {
+                return;
+            }
+            let is_recording = weak_ws
+                .read_with(cx, |ws, _| ws.recording_shortcut.is_some())
+                .unwrap_or(false);
+            if !is_recording {
+                return;
+            }
+            cx.stop_propagation();
+            let key = ev.keystroke.key.as_str();
+            if matches!(
+                key,
+                "shift"
+                    | "control"
+                    | "alt"
+                    | "platform"
+                    | "function"
+                    | "ctrl"
+                    | "cmd"
+                    | "super"
+                    | "meta"
+            ) {
+                return;
+            }
+            let keystroke = ev.keystroke.clone();
+            let _ = weak_ws.update(cx, |this, cx| {
+                this.handle_recorded_keystroke(&keystroke, cx);
+            });
+        });
+
         let window_bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
             this.capture_window_geometry(window, Some(cx));
         });
@@ -828,11 +896,19 @@ impl Workspace {
             context_menu: None,
             active_modal: None,
             settings_category: SettingsCategory::Appearance,
+            shortcuts_tab: ShortcutsSubTab::All,
+            shortcuts_filter_input,
+            shortcuts_filter_query: String::new(),
+            recording_shortcut: None,
+            shortcut_notice: None,
+            _shortcuts_filter_sub: shortcuts_filter_sub,
+            _shortcut_record_sub: shortcut_record_sub,
             sidebar_width_px: 256.0,
             inspector_width_px: 328.0,
             sidebar_ever_toggled: false,
             inspector_ever_toggled: false,
             sidebar_sections_toggled: HashSet::new(),
+            sidebar_scroll_handle: ScrollHandle::new(),
             backdrop_slider_bounds: Rc::new(Cell::new(None)),
             backdrop_slider_dragging: false,
             titlebar_drag_armed: false,
@@ -3819,6 +3895,7 @@ impl Workspace {
         self.context_menu = None;
         self.focus_handle.focus(window, cx);
 
+        let show_scrollbar = self.settings.show_file_list_scrollbar;
         let Some(tab) = self.active_tab_mut() else {
             return;
         };
@@ -3828,7 +3905,15 @@ impl Workspace {
 
         let (bounds_y, scroll_y) = {
             let state = tab.pane_ui(side).scroll_handle.0.borrow();
-            let by: f32 = state.base_handle.bounds().origin.y.into();
+            let bounds = state.base_handle.bounds();
+            let max_y = state.base_handle.max_offset().y;
+            if show_scrollbar
+                && max_y > px(0.)
+                && f32::from(ev.position.x) >= f32::from(bounds.right()) - FILE_LIST_SCROLLBAR_STRIP_PX
+            {
+                return;
+            }
+            let by: f32 = bounds.origin.y.into();
             let sy: f32 = state.base_handle.offset().y.into();
             (by, sy)
         };
@@ -4593,6 +4678,90 @@ impl Workspace {
                 self.show_toast("Clipboard does not contain files.", ToastKind::Info, window, cx);
             }
             Err(err) => self.show_toast(err, ToastKind::Error, window, cx),
+        }
+    }
+
+    pub fn copy_or_move_to_opposite_pane(
+        &mut self,
+        side: PaneSide,
+        is_move: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((split_enabled, dest_loc)) = self.active_tab().map(|tab| {
+            let opposite = side.opposite();
+            (
+                tab.model.split_enabled,
+                tab.model.pane(opposite).location.clone(),
+            )
+        }) else {
+            return;
+        };
+
+        if !split_enabled {
+            let split_key = self
+                .settings
+                .primary_shortcut_display(ShortcutAction::ToggleSplitPane)
+                .unwrap_or_else(|| "Ctrl+\\".to_string());
+            self.show_toast(
+                format!("Open Dual Pane ({split_key}) to copy or move to the opposite pane."),
+                ToastKind::Info,
+                window,
+                cx,
+            );
+            return;
+        }
+
+        let paths = self.selected_local_paths(side);
+        if paths.is_empty() {
+            self.show_toast(
+                "Select one or more local files or folders first.",
+                ToastKind::Info,
+                window,
+                cx,
+            );
+            return;
+        }
+
+        let opposite = side.opposite();
+        match dest_loc {
+            Location::Local(dest_dir) => {
+                let kind = if is_move {
+                    TransferKind::Move
+                } else {
+                    TransferKind::Copy
+                };
+                let effective = filter_effective_transfer_sources(kind, paths, &dest_dir, true);
+                if effective.is_empty() {
+                    let msg = if is_move {
+                        "Selected items are already in the opposite folder (or cannot be moved into themselves)."
+                    } else {
+                        "Cannot copy a folder into itself."
+                    };
+                    self.show_toast(msg, ToastKind::Info, window, cx);
+                    return;
+                }
+                self.enqueue_transfer(kind, effective, dest_dir, cx);
+            }
+            Location::Remote { .. } if !is_move => {
+                self.handle_dropped_paths_into_pane(opposite, paths, window, cx);
+            }
+            Location::Remote { .. } => {
+                self.show_toast(
+                    "Moving directly to a remote server is not supported yet — use Copy to Opposite Pane to upload.",
+                    ToastKind::Info,
+                    window,
+                    cx,
+                );
+            }
+            _ => {
+                self.show_toast(
+                    "Open a local folder in the opposite pane as the destination.",
+                    ToastKind::Info,
+                    window,
+                    cx,
+                );
+            }
         }
     }
 
@@ -5577,8 +5746,166 @@ impl Workspace {
     pub fn set_settings_category(&mut self, category: SettingsCategory, cx: &mut Context<Self>) {
         if self.settings_category != category {
             self.settings_category = category;
+            self.recording_shortcut = None;
+            self.shortcut_notice = None;
             cx.notify();
         }
+    }
+
+    fn commit_keybindings_change(&mut self, cx: &mut Context<Self>) {
+        let _ = self.settings.save();
+        crate::apply_workspace_keybindings(&self.settings, cx);
+        if let Some(bus) = cx.try_global::<AppCommandBus>() {
+            let _ = bus
+                .tx
+                .unbounded_send(AppCommand::SyncKeybindings(self.settings.keybindings.clone()));
+        }
+        cx.notify();
+    }
+
+    pub fn set_shortcuts_tab(&mut self, tab: ShortcutsSubTab, cx: &mut Context<Self>) {
+        if self.shortcuts_tab != tab {
+            self.shortcuts_tab = tab;
+            self.recording_shortcut = None;
+            self.shortcut_notice = None;
+            cx.notify();
+        }
+    }
+
+    pub fn begin_recording_shortcut(
+        &mut self,
+        action: ShortcutAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !action.is_customizable() {
+            return;
+        }
+        if self.recording_shortcut == Some(action) {
+            self.recording_shortcut = None;
+            self.shortcut_notice = None;
+        } else {
+            self.recording_shortcut = Some(action);
+            self.shortcut_notice = None;
+            self.focus_handle.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn cancel_recording_shortcut(&mut self, cx: &mut Context<Self>) {
+        if self.recording_shortcut.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn handle_recorded_keystroke(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
+        let Some(action) = self.recording_shortcut else {
+            return;
+        };
+        let mods = keystroke.modifiers;
+        let key_lower = keystroke.key.trim().to_ascii_lowercase();
+
+        if key_lower == "escape" && !mods.control && !mods.alt && !mods.shift && !mods.platform {
+            self.recording_shortcut = None;
+            self.shortcut_notice = None;
+            cx.notify();
+            return;
+        }
+
+        let normalized = match normalize_live_keystroke(
+            &keystroke.key,
+            mods.control,
+            mods.alt,
+            mods.shift,
+            mods.platform,
+        ) {
+            Ok(s) => s,
+            Err(err) => {
+                self.shortcut_notice = Some((SharedString::from(err), true));
+                cx.notify();
+                return;
+            }
+        };
+
+        if !crate::is_valid_gpui_keystroke(&normalized, cx) {
+            self.shortcut_notice = Some((
+                SharedString::from(format!(
+                    "Key \"{}\" is not supported as a shortcut.",
+                    format_shortcut_display(&normalized)
+                )),
+                true,
+            ));
+            cx.notify();
+            return;
+        }
+
+        match self.settings.assign_shortcut(action, &normalized) {
+            Ok(conflict) => {
+                self.recording_shortcut = None;
+                let pretty = format_shortcut_display(&normalized);
+                let msg = if let Some(prev_action) = conflict {
+                    format!(
+                        "Assigned {pretty} to {} (removed from {}).",
+                        action.name(),
+                        prev_action.name()
+                    )
+                } else {
+                    format!("Assigned {pretty} to {}.", action.name())
+                };
+                self.shortcut_notice = Some((SharedString::from(msg), false));
+                self.commit_keybindings_change(cx);
+            }
+            Err(err) => {
+                self.shortcut_notice = Some((SharedString::from(err), true));
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn clear_shortcut_action(&mut self, action: ShortcutAction, cx: &mut Context<Self>) {
+        if !action.is_customizable() {
+            return;
+        }
+        self.recording_shortcut = None;
+        self.settings.clear_shortcut(action);
+        self.shortcut_notice = Some((
+            SharedString::from(format!("Cleared shortcut for {}.", action.name())),
+            false,
+        ));
+        self.commit_keybindings_change(cx);
+    }
+
+    pub fn reset_shortcut_action(&mut self, action: ShortcutAction, cx: &mut Context<Self>) {
+        self.recording_shortcut = None;
+        self.settings.reset_shortcut(action);
+        self.shortcut_notice = Some((
+            SharedString::from(format!(
+                "Restored default shortcut for {}.",
+                action.name()
+            )),
+            false,
+        ));
+        self.commit_keybindings_change(cx);
+    }
+
+    pub fn reset_all_shortcuts(&mut self, cx: &mut Context<Self>) {
+        self.recording_shortcut = None;
+        self.settings.reset_all_shortcuts();
+        self.shortcut_notice = Some((
+            SharedString::from("Restored all shortcuts to Windows Default."),
+            false,
+        ));
+        self.commit_keybindings_change(cx);
+    }
+
+    pub fn apply_shortcut_preset(&mut self, preset: ShortcutPreset, cx: &mut Context<Self>) {
+        self.recording_shortcut = None;
+        self.settings.apply_shortcut_preset(preset);
+        self.shortcut_notice = Some((
+            SharedString::from(format!("Applied \"{}\" shortcut preset.", preset.label())),
+            false,
+        ));
+        self.commit_keybindings_change(cx);
     }
 
     pub fn open_settings_category(
@@ -5610,6 +5937,8 @@ impl Workspace {
         self.bulk_rename_subs.clear();
         self.command_palette = None;
         self.command_palette_subs.clear();
+        self.recording_shortcut = None;
+        self.shortcut_notice = None;
         self.active_modal = Some(ActiveModal::Settings);
         cx.notify();
     }
@@ -5621,6 +5950,8 @@ impl Workspace {
         self.quicklook_open = false;
         self.stop_video_playback();
         self.active_modal = None;
+        self.recording_shortcut = None;
+        self.shortcut_notice = None;
         self.modal_subs.clear();
         self.bulk_rename = None;
         self.bulk_rename_subs.clear();
@@ -6016,6 +6347,8 @@ impl Workspace {
         self.quicklook_open = false;
         self.stop_video_playback();
         self.active_modal = None;
+        self.recording_shortcut = None;
+        self.shortcut_notice = None;
         self.modal_subs.clear();
         self.global_search = None;
         self.global_search_subs.clear();
@@ -6171,6 +6504,8 @@ impl Workspace {
         self.quicklook_open = false;
         self.stop_video_playback();
         self.active_modal = None;
+        self.recording_shortcut = None;
+        self.shortcut_notice = None;
         self.modal_subs.clear();
         self.global_search = None;
         self.global_search_subs.clear();
@@ -7065,6 +7400,8 @@ impl Workspace {
             self.broadcast_appearance_sync(cx);
         }
         self.active_modal = None;
+        self.recording_shortcut = None;
+        self.shortcut_notice = None;
         self.modal_subs.clear();
         cx.notify();
     }
@@ -7653,6 +7990,19 @@ impl Workspace {
     pub fn toggle_show_brand_title(&mut self, cx: &mut Context<Self>) {
         self.settings.show_brand_title = !self.settings.show_brand_title;
         let _ = self.settings.save();
+        cx.notify();
+    }
+
+    pub fn toggle_file_list_scrollbar(&mut self, cx: &mut Context<Self>) {
+        self.settings.show_file_list_scrollbar = !self.settings.show_file_list_scrollbar;
+        let _ = self.settings.save();
+        if let Some(bus) = cx.try_global::<AppCommandBus>() {
+            let _ = bus
+                .tx
+                .unbounded_send(AppCommand::SyncFileListScrollbar(
+                    self.settings.show_file_list_scrollbar,
+                ));
+        }
         cx.notify();
     }
 
@@ -9418,12 +9768,6 @@ impl Workspace {
             return;
         }
 
-        // Space toggles QuickLook when the file list has focus (never while editing inputs).
-        if key == "space" {
-            self.toggle_quicklook(cx);
-            return;
-        }
-
         match key {
             "up" | "down" => {
                 let delta = if key == "up" { -1 } else { 1 };
@@ -10707,6 +11051,34 @@ impl Render for Workspace {
                 }
                 this.toggle_inspector(cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleQuickLook, _, cx| {
+                if this.is_modal_blocking() {
+                    return;
+                }
+                this.toggle_quicklook(cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenInEditor, window, cx| {
+                if this.is_modal_blocking() {
+                    return;
+                }
+                let target = this.active_tab().and_then(|t| {
+                    let pane = t.model.active_pane_ref();
+                    pane.primary_selected_entry()
+                        .and_then(|e| e.location.as_local_path())
+                        .or_else(|| pane.location.as_local_path())
+                        .map(|p| p.to_path_buf())
+                });
+                if let Some(path) = target {
+                    this.open_editor_at(&path, cx);
+                } else {
+                    this.show_toast(
+                        "Open in Editor requires a local file or folder.",
+                        ToastKind::Info,
+                        window,
+                        cx,
+                    );
+                }
+            }))
             .on_action(cx.listener(|this, _: &ToggleHiddenFiles, _, cx| {
                 if this.is_modal_blocking() {
                     return;
@@ -10763,6 +11135,26 @@ impl Render for Workspace {
                 if let Some(dest) = dir {
                     this.paste_clipboard_into(dest, window, cx);
                 }
+            }))
+            .on_action(cx.listener(|this, _: &CopyToOppositePane, window, cx| {
+                if this.is_modal_blocking() {
+                    return;
+                }
+                let side = this
+                    .active_tab()
+                    .map(|t| t.model.active_pane)
+                    .unwrap_or(PaneSide::Left);
+                this.copy_or_move_to_opposite_pane(side, false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &MoveToOppositePane, window, cx| {
+                if this.is_modal_blocking() {
+                    return;
+                }
+                let side = this
+                    .active_tab()
+                    .map(|t| t.model.active_pane)
+                    .unwrap_or(PaneSide::Left);
+                this.copy_or_move_to_opposite_pane(side, true, window, cx);
             }))
             .on_action(cx.listener(|this, _: &UndoActionCmd, window, cx| {
                 if this.is_modal_blocking() {
@@ -10892,7 +11284,9 @@ impl Render for Workspace {
                 this.open_settings_modal(window, cx);
             }))
             .on_action(cx.listener(|this, _: &CancelOrDismiss, window, cx| {
-                if this.context_menu.is_some() {
+                if this.recording_shortcut.is_some() {
+                    this.cancel_recording_shortcut(cx);
+                } else if this.context_menu.is_some() {
                     this.dismiss_context_menu(cx);
                 } else if this.disk_analyzer.confirm_trash.is_some() {
                     this.cancel_trash_disk_node(cx);
