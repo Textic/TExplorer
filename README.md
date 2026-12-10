@@ -69,7 +69,7 @@ Instead of juggling your default file manager, a separate FTP/SFTP client, a LAN
 
 | What you want to do | How TExplorer handles it |
 | :--- | :--- |
-| **1. Replace your file manager with something fast & modern** | GPU-rendered **GPUI (DirectX 12 on Windows, Vulkan on Linux)** at 60–144 FPS, tabs & dual-pane split (`Ctrl+\` / `F3`), 100k+ item virtualization, **Type / Date Modified grouping**, in-app **Trash / Recycle Bin** view with restore & empty, **QuickLook** (`Space`), live-reloaded **`config.toml`** + custom color palettes, and native OS integration on both Windows and Linux. |
+| **1. Replace your file manager with something fast & modern** | GPU-rendered **GPUI (DirectX 12 on Windows, Vulkan on Linux)** at 60–144 FPS with configurable motion (`Full` / `Reduced` / `Off`), tabs & dual-pane split (`Ctrl+\` / `F3`) with **opposite-pane copy/move**, customizable **Keyboard Shortcuts** (including a 1-click **Commander `F3–F8 / Tab`** preset), 100k+ item virtualization with a configurable draggable scrollbar, **Type / Date Modified grouping**, unified drag-reorderable **Quick Access** & in-app **Trash / Recycle Bin**, **QuickLook** (`Space`), live-reloaded **`config.toml`** + custom color palettes, and native OS integration on both Windows and Linux. |
 | **2. Transfer files across PCs, LAN, Internet, or servers** | Built-in **end-to-end encrypted P2P** (`iroh` QUIC) with automatic LAN peer discovery + Internet share tickets (live speed & ETA), native **SMB** (Win32 WNet on Windows, GVFS `gio mount` on Linux), **SFTP** (auto `~/.ssh` keys + optional `sudo` root elevation), **FTP / FTPS**, and **WebDAV** (Nextcloud, OwnCloud, Apache/Nginx), plus a `1 MiB` streaming async copy/move queue with conflict resolution and Undo/Redo. |
 | **3. Find huge files & reclaim disk space fast** | Built-in **Disk Space Analyzer** (hybrid `$MFT`/Win32 scanner on Windows, parallel `statvfs`/`st_blocks` scanner on Linux, interactive GPU **Treemap**, `Tree` / `Top Files` / `Extensions` views, real physical `Allocated` size, `Free Space` & `Capacity` columns) paired with **Global Search** (`Ctrl+K`, e.g. `size:>500mb ext:mp4;iso`). |
 
@@ -78,12 +78,13 @@ Instead of juggling your default file manager, a separate FTP/SFTP client, a LAN
 ## Features
 
 ### 1. Fast, Modern Cross-Platform File Explorer (Windows & Linux)
-- **GPU-Accelerated GPUI Renderer:** Smooth 60–144 FPS rendering (DirectX 12 on Windows, Vulkan on Linux Wayland/X11) with `1px` surface dividers, custom frameless titlebar, and zero Electron/WebView overhead.
+- **GPU-Accelerated GPUI Renderer & Motion System:** Smooth 60–144 FPS rendering (DirectX 12 on Windows, Vulkan on Linux Wayland/X11) with `1px` surface dividers, custom frameless titlebar, subtle spring/ease UI motion (`Full`, `Reduced`, or `Off` in Settings), and zero Electron/WebView overhead.
 - **Instant Launch & Single-Process Multi-Window:** Reuses a single warm process via Named Pipes (Windows) or Unix Domain Sockets (Linux); on Windows, optional hide-to-tray (`Keep running in background`) and logon pre-warm (`--background`) make `Win+E` open in milliseconds while freeing GPU textures when hidden.
 - **Themes, Accents, Live-Reload `config.toml` & Optional Windows Backdrops:** Automatic **System (Files)**, **Files Dark**, **Files Light**, and **Obsidian Dark** themes, full 29-token **`[colors]`** hex overrides, external **`theme_file`** palettes (Catppuccin, Gruvbox, Rose Pine, `pywal`, `matugen`), configurable fonts/radii/UI scale/grid tile size with instant live reload, plus optional **Acrylic**, **Mica**, **Mica Alt**, and **Transparent** window backdrops on Windows with a smooth **0%–100% Surface Opacity** drag slider.
-- **Virtualized High-Scale Lists & Grouping:** Engineered for **100,000+ items** with off-thread sorting, zero-allocation live filtering, `O(1)` status bar totals, resizable/responsive Details columns, rubber-band marquee selection, **Details / Grid / Compact** view modes, and **Type / Date Modified grouping** across Details and Grid views.
-- **In-App Trash / Recycle Bin & Links:** Dedicated **Trash / Recycle Bin** view right in the sidebar to inspect deleted items, restore individual or all items, purge selectively, or empty trash — plus native **Symlink** and **Hardlink** creation (`Create Symlink`, `Create Hardlink`, `Paste as Symlink/Hardlink`).
-- **Tabs, Dual-Pane Split & Session Restore:** Scrollable tabs (`Ctrl+T` / `Ctrl+W`), independent per-tab Dual-Pane split (`Ctrl+\` or `F3`), live window-size inheritance for new windows, and automatic restoration of tabs, splits, and multi-monitor window bounds on startup.
+- **Virtualized High-Scale Lists, Grouping & Draggable Scrollbar:** Engineered for **100,000+ items** with off-thread sorting, zero-allocation live filtering, `O(1)` status bar totals, resizable/responsive Details columns, rubber-band marquee selection, a configurable **draggable vertical scrollbar** across **Details / Grid / Compact / Trash** views (on by default, toggleable in Settings), and **Type / Date Modified grouping** across Details and Grid views.
+- **Unified Quick Access, In-App Trash / Recycle Bin & Links:** Known folders, pinned folders, and **Trash / Recycle Bin** live together in one drag-and-drop reorderable **Quick Access** section (with a clean scrollbar-less sidebar that still scrolls via wheel/trackpad); inspect deleted items, restore individual or all items, purge selectively, or empty trash — plus native **Symlink** and **Hardlink** creation (`Create Symlink`, `Create Hardlink`, `Paste as Symlink/Hardlink`).
+- **Tabs, Dual-Pane Split, Opposite-Pane Copy/Move & Session Restore:** Scrollable tabs (`Ctrl+T` / `Ctrl+W`), independent per-tab Dual-Pane split (`Ctrl+\` or `F3`), direct **Copy / Move to Opposite Pane** (`Alt+F5` / `Alt+F6`, or `F5` / `F6` with the Commander preset), live window-size inheritance for new windows, and automatic restoration of tabs, splits, and multi-monitor window bounds on startup.
+- **Customizable Keyboard Shortcuts & Commander Preset (`Settings → Shortcuts`):** Inspect every shortcut in **All Shortcuts** or rebind any action live in **Customize** (automatic conflict resolution, instant hot-apply across open windows, persisted in `[keybindings]` in `config.toml`), plus 1-click **Windows Default** and full **Commander (`F3–F8 / Tab`)** presets.
 - **Native OS Integration (Windows & Linux):**
   - **Windows:** Real Windows shell icons (or **Minimal** vector icons), bidirectional Windows OLE drag-and-drop (WinRAR, 7-Zip, Explorer, Chrome, Discord, VS Code), native `CF_HDROP` clipboard, COM STA thumbnails, automatic UAC elevation fallback (`IFileOperation`), on-demand Windows context menu (`Shift+Right Click`), WSL distro detection, and reversible per-user `HKCU` Default File Manager & `Win+E` registration.
   - **Linux (`x86_64`):** Native Wayland & X11 Vulkan rendering, Freedesktop **icon theme** support (`Papirus`, `Tela`, `Adwaita`, `Breeze`, `index.theme` inheritance) & `~/.cache/thumbnails`, shared **GTK3/GTK4 bookmarks**, `.desktop` + `mimeapps.list` **Open With** picker, `/proc/mounts` + `statvfs` volume discovery, **LUKS encrypted volume unlock & mount** (`lsblk` + `udisksctl`), **SMB** via GVFS (`gio mount`), `inotify` live directory watching, **Secret Service** keyring credential storage, Unix domain socket single-instance IPC, `/proc/<pid>/fd` open-file lock inspection, and **XDG Desktop Portal File Picker** mode (`--file-picker` / `--save-picker` / `--directory`, see [`packaging/linux/README-portal.md`](packaging/linux/README-portal.md)).
@@ -143,6 +144,7 @@ mono_font_family = "JetBrains Mono"
 font_size_px = 14
 ui_scale_pct = 100                # 75..150
 grid_item_size = 112              # 80..180
+animations = "full"               # full | reduced | off
 radius = 6
 row_radius = 6
 
@@ -159,6 +161,14 @@ default_view_mode = "details"     # details | grid | compact
 default_group_by = "none"         # none | type | date_modified
 show_sidebar = true
 show_inspector = true
+show_file_list_scrollbar = true   # Draggable vertical scrollbar in Details/Grid/Compact/Trash
+show_trash_in_quick_access = true
+
+[keybindings]
+# Customize any shortcut live (or switch to the Commander F3–F8 / Tab preset in Settings → Shortcuts):
+copy_to_opposite_pane = "F5"
+move_to_opposite_pane = "F6"
+refresh_pane = "Ctrl+R"
 
 [behavior]
 sync_gtk_bookmarks = true         # Show GTK3/GTK4 bookmarks in Pinned sidebar (Linux)
@@ -256,6 +266,8 @@ Download directly from [**GitHub Releases**](https://github.com/Textic/TExplorer
 
 ## Keyboard Shortcuts
 
+Every shortcut below can be inspected or customized live in **Settings → Shortcuts** (`Ctrl+,`) or under `[keybindings]` in `config.toml`. You can also switch in one click between **Windows Default** and the **Commander (`F3–F8 / Tab`)** preset (`F3` QuickLook, `F4` Open in Editor, `F5` Copy to Opposite Pane, `F6` Move to Opposite Pane, `Shift+F6` Rename, `F7` New Folder, `F8` Trash, `Tab` Switch Pane, `Ctrl+R` Refresh).
+
 <details open>
 <summary><strong>Navigation & Layout</strong></summary>
 
@@ -305,6 +317,8 @@ Download directly from [**GitHub Releases**](https://github.com/Textic/TExplorer
 | `Ctrl+Shift+P` | Open Command Palette (launch Disk Space Analyzer, P2P Transfer, themes, and tools) |
 | `Ctrl+Shift+R` | Bulk Rename selected items |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / Cut / Paste (`CF_HDROP` interoperable) |
+| `Alt+F5` / `Alt+F6` *(Commander: `F5` / `F6`)* | Copy / Move selected items directly to the opposite Dual-Pane folder |
+| `Alt+E` *(Commander: `F4`)* | Open selected file or active folder in configured code editor |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo file operations, Group into Folder & Bulk Rename |
 | `Ctrl+Shift+N` / `F2` | New folder / Rename selected item |
 | `Del` / `Shift+Del` | Move to Recycle Bin / Delete permanently |
