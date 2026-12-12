@@ -104,6 +104,23 @@ pub fn disconnect_smb_share(raw_path: &str, cancel_ipc: bool) -> Result<(), Stri
     }
 }
 
+/// Resolves an already-connected SMB UNC path (`\\server\share[\sub]`) to a navigable
+/// local filesystem path (on Linux, the GVFS mount path under `/run/user/$UID/gvfs`).
+pub fn resolve_smb_local_path(raw_path: &str) -> String {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(unc) = normalize_smb_share_path(raw_path) {
+            if let Some(mut mounted) = linux_impl::find_gvfs_mount_for_unc(&unc) {
+                if let Some((_, Some(sub))) = smb_unc_to_uri(&unc, None) {
+                    mounted = mounted.join(sub);
+                }
+                return mounted.to_string_lossy().into_owned();
+            }
+        }
+    }
+    raw_path.to_string()
+}
+
 /// Passively enumerates currently connected SMB/UNC disk shares in the local session
 /// (`WNetOpenEnumW` on Windows, `/run/user/$UID/gvfs/smb-share:*` on Linux).
 pub fn list_connected_smb_shares() -> Vec<String> {
@@ -139,7 +156,7 @@ mod linux_impl {
         Some(PathBuf::from(format!("/run/user/{uid}/gvfs")))
     }
 
-    fn find_gvfs_mount_for_unc(unc: &str) -> Option<PathBuf> {
+    pub(super) fn find_gvfs_mount_for_unc(unc: &str) -> Option<PathBuf> {
         let dir = gvfs_dir()?;
         let root_lower = texplorer_core::smb_share_root(std::path::Path::new(unc))?
             .to_ascii_lowercase();
@@ -182,9 +199,10 @@ mod linux_impl {
             })?;
 
         if let Some(mut stdin) = child.stdin.take() {
-            // Feed optional credentials to gio's interactive prompts (User / Domain / Password).
-            if let Some(user) = username.map(str::trim).filter(|s| !s.is_empty()) {
-                let _ = writeln!(stdin, "{user}");
+            // When `user@` is already embedded in `uri` (`smb://user@server/share`),
+            // `gio mount` only prompts for Domain [WORKGROUP] and Password (not User).
+            let has_user = username.map(str::trim).is_some_and(|s| !s.is_empty());
+            if has_user {
                 let _ = writeln!(stdin);
             }
             if let Some(pass) = password.filter(|s| !s.is_empty()) {
