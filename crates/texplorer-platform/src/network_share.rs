@@ -109,13 +109,13 @@ pub fn disconnect_smb_share(raw_path: &str, cancel_ipc: bool) -> Result<(), Stri
 pub fn resolve_smb_local_path(raw_path: &str) -> String {
     #[cfg(target_os = "linux")]
     {
-        if let Some(unc) = normalize_smb_share_path(raw_path) {
-            if let Some(mut mounted) = linux_impl::find_gvfs_mount_for_unc(&unc) {
-                if let Some((_, Some(sub))) = smb_unc_to_uri(&unc, None) {
-                    mounted = mounted.join(sub);
-                }
-                return mounted.to_string_lossy().into_owned();
+        if let Some(unc) = normalize_smb_share_path(raw_path)
+            && let Some(mut mounted) = linux_impl::find_gvfs_mount_for_unc(&unc)
+        {
+            if let Some((_, Some(sub))) = smb_unc_to_uri(&unc, None) {
+                mounted = mounted.join(sub);
             }
+            return mounted.to_string_lossy().into_owned();
         }
     }
     raw_path.to_string()
