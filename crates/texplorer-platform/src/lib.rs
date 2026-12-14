@@ -54,7 +54,9 @@ pub use linux_desktop::{
     set_linux_icon_theme,
 };
 pub use locks::{FileLockStatus, LockingProcess, inspect_file_lock};
-pub use network_share::{connect_smb_share, disconnect_smb_share, list_connected_smb_shares};
+pub use network_share::{
+    connect_smb_share, disconnect_smb_share, list_connected_smb_shares, resolve_smb_local_path,
+};
 pub use ole_drag::{NativeDragOutcome, start_native_file_drag};
 pub use ole_drop::{NativeDropEvent, install_native_drop_target};
 pub use pdf_render::{

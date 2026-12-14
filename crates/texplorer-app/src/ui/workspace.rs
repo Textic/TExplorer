@@ -58,6 +58,7 @@ use texplorer_platform::{
     LaunchIntent, LockedLuksVolume, NativeDragOutcome, NativeDropEvent, ShellWorker, TrashEntry,
     VideoNotify, VideoPlayerHandle, VideoStartOptions, bring_current_process_window_to_front,
     connect_smb_share, create_hardlink, create_symlink, cursor_screen_pos,
+    resolve_smb_local_path,
     delete_network_password, delete_permanently_batch, disconnect_smb_share,
     discover_directory_scripts, elevated_new_item, elevated_rename_item, empty_trash,
     enable_default_explorer, get_clipboard_files, inspect_file_lock, install_native_drop_target,
@@ -3628,7 +3629,12 @@ impl Workspace {
         }
         if let Some(parsed) = parse_network_uri(raw) {
             if parsed.protocol == NetworkProtocol::Smb {
-                self.navigate_pane(side, Location::local(parsed.host), window, cx);
+                self.navigate_pane(
+                    side,
+                    Location::local(resolve_smb_local_path(&parsed.host)),
+                    window,
+                    cx,
+                );
                 return;
             }
             if let Some(existing) = self
@@ -8872,7 +8878,7 @@ impl Workspace {
         match conn.protocol {
             NetworkProtocol::Smb => {
                 if already_connected && !explicit_connect {
-                    let target = Location::local(conn.host);
+                    let target = Location::local(resolve_smb_local_path(&conn.host));
                     if in_split {
                         self.open_in_opposite_pane(target, window, cx);
                     } else if new_tab && self.settings.show_tabs {
