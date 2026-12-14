@@ -27,13 +27,14 @@ use gpui_kit::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use texplorer_core::{
     AccentPreset, AnimationMode, AppSession, AppSettings, ColorOverrides, ConfigLoadResult,
-    CustomScript, DetailsDisplayRow, FileEntry, FileKind, GroupBy, IconStyle, KnownFolder,
-    KnownFolderKind, Location, NetworkConnection, NetworkProtocol, PaneSide, ParsedNetworkUri,
-    QuickAccessItem, SavedPaneState, SavedTabState, SearchScope, ShortcutAction, ShortcutPreset,
-    SidebarSection, SizeUnit, SortColumn, SortSpec, SshAuthMode, TabModel, ThemePreset, ViewMode,
-    VolumeInfo, WindowBackdrop, WindowGeometry, format_shortcut_display, join_remote_path,
-    normalize_live_keystroke, normalize_remote_path, normalize_smb_share_path, parse_network_uri,
-    smb_path_matches_share, smb_server_host, smb_share_root, sort_entries,
+    CustomScript, DetailsDisplayRow, FileEntry, FileKind, FolderSortStore, GroupBy, IconStyle,
+    KnownFolder, KnownFolderKind, Location, NetworkConnection, NetworkProtocol, PaneSide,
+    ParsedNetworkUri, QuickAccessItem, SavedPaneState, SavedTabState, SearchScope, ShortcutAction,
+    ShortcutPreset, SidebarSection, SizeUnit, SortColumn, SortSpec, SshAuthMode, TabModel,
+    ThemePreset, ViewMode, VolumeInfo, WindowBackdrop, WindowGeometry, format_shortcut_display,
+    join_remote_path, location_sort_key, normalize_live_keystroke, normalize_remote_path,
+    normalize_smb_share_path, parse_network_uri, smb_path_matches_share, smb_server_host,
+    smb_share_root, sort_entries,
 };
 use texplorer_disk::{
     DiskScanEvent, DiskScanTarget, DiskSortColumn, NodeId, spawn_disk_scan,
@@ -81,6 +82,7 @@ use texplorer_vfs::hash::{FileHashes, compute_file_hashes};
 use texplorer_vfs::search::{SearchOutcome, execute_search};
 use uuid::Uuid;
 
+use crate::i18n;
 use crate::preview::{
     PDF_PREVIEW_MAX_DIM, PreviewPayload, SystemIconCache, SystemIconKey, ThumbnailCache,
     ThumbnailKey, decode_pdf_page_from_bytes, decode_pdf_page_from_path,
@@ -200,6 +202,10 @@ pub enum AppCommand {
     SyncAnimations(AnimationMode),
     /// Synchronizes draggable file list scrollbar visibility across all open windows.
     SyncFileListScrollbar(bool),
+    /// Synchronizes per-folder sorting preference across all open windows.
+    SyncRememberFolderSort(bool),
+    /// Synchronizes active UI language across all open windows.
+    SyncLanguage(String),
     /// Synchronizes custom keyboard shortcuts across all open windows.
     SyncKeybindings(BTreeMap<String, Vec<String>>),
     /// Triggers a full reload of `config.toml` + `theme_file` across all open windows.
@@ -577,6 +583,7 @@ pub struct Workspace {
     pub service_live_status: Option<IndexServiceStatus>,
     pub service_busy: bool,
     pub update_state: UpdateState,
+    pub folder_sorts: FolderSortStore,
     pub tabs: Vec<TabUiState>,
     pub active_tab_index: usize,
     pub context_menu: Option<ContextMenuState>,
@@ -684,6 +691,8 @@ impl Workspace {
             error: config_error,
             ..
         } = config_load;
+        i18n::apply_language_setting(&settings.language);
+        let folder_sorts = FolderSortStore::load();
         set_linux_icon_theme(&settings.icon_theme);
         let (bg_tx, mut bg_rx) = unbounded::<BgEvent>();
 
@@ -892,6 +901,7 @@ impl Workspace {
             service_live_status: None,
             service_busy: false,
             update_state: UpdateState::Idle,
+            folder_sorts,
             tabs: Vec::new(),
             active_tab_index: 0,
             context_menu: None,
@@ -2891,6 +2901,7 @@ impl Workspace {
             self.settings.show_hidden_files,
         );
         model.left.group_by = self.settings.default_group_by;
+        model.left.sort = self.resolve_sort_for_location(&location, SortSpec::default());
         model.left.pending_select_name = pending_select;
         let tab_id = model.id;
         let left_ui = self.create_pane_ui(tab_id, PaneSide::Left, &location, window, cx);
@@ -2945,7 +2956,11 @@ impl Workspace {
                 saved.left.view_mode,
                 saved.left.show_hidden,
             );
-            model.left.sort = saved.left.sort;
+            model.left.sort = if self.settings.remember_folder_sort {
+                self.folder_sorts.get(&left_loc).unwrap_or(saved.left.sort)
+            } else {
+                saved.left.sort
+            };
             let tab_id = model.id;
             let left_ui =
                 self.create_pane_ui(tab_id, PaneSide::Left, &left_loc, window, cx);
@@ -2958,7 +2973,13 @@ impl Workspace {
                     saved_right.view_mode,
                     saved_right.show_hidden,
                 );
-                r_model.sort = saved_right.sort;
+                r_model.sort = if self.settings.remember_folder_sort {
+                    self.folder_sorts
+                        .get(&right_loc)
+                        .unwrap_or(saved_right.sort)
+                } else {
+                    saved_right.sort
+                };
                 model.right = Some(r_model);
                 model.split_enabled = saved.split_enabled;
                 model.active_pane = if saved.split_enabled {
@@ -3235,7 +3256,16 @@ impl Workspace {
         };
         let tab_id = tab.model.id;
         tab.model.active_pane = side;
-        let changed = tab.model.pane_mut(side).navigate_to(target.clone());
+        let current_sort = tab.model.pane(side).sort;
+        let next_sort = self.resolve_sort_for_location(&target, current_sort);
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
+        let pane = tab.model.pane_mut(side);
+        let changed = pane.navigate_to(target.clone());
+        if changed {
+            pane.sort = next_sort;
+        }
         let ui = tab.pane_ui_mut(side);
         ui.editing_address = false;
         let display = target.display_path();
@@ -3258,14 +3288,19 @@ impl Workspace {
             return;
         };
         let tab_id = tab.model.id;
+        let prev_sort = tab.model.pane(side).sort;
         if let Some(loc) = tab.model.pane_mut(side).go_back() {
-            let display = loc.display_path();
-            let ui = tab.pane_ui_mut(side);
-            ui.editing_address = false;
-            ui.address_input
-                .update(cx, |s, cx| s.set_value(display, window, cx));
-            ui.filter_input
-                .update(cx, |s, cx| s.set_value("", window, cx));
+            let next_sort = self.resolve_sort_for_location(&loc, prev_sort);
+            if let Some(tab) = self.active_tab_mut() {
+                tab.model.pane_mut(side).sort = next_sort;
+                let display = loc.display_path();
+                let ui = tab.pane_ui_mut(side);
+                ui.editing_address = false;
+                ui.address_input
+                    .update(cx, |s, cx| s.set_value(display, window, cx));
+                ui.filter_input
+                    .update(cx, |s, cx| s.set_value("", window, cx));
+            }
             self.reload_pane_by_id(tab_id, side, cx);
             self.rebind_watcher(tab_id, side);
             self.save_session(Some(window));
@@ -3278,14 +3313,19 @@ impl Workspace {
             return;
         };
         let tab_id = tab.model.id;
+        let prev_sort = tab.model.pane(side).sort;
         if let Some(loc) = tab.model.pane_mut(side).go_forward() {
-            let display = loc.display_path();
-            let ui = tab.pane_ui_mut(side);
-            ui.editing_address = false;
-            ui.address_input
-                .update(cx, |s, cx| s.set_value(display, window, cx));
-            ui.filter_input
-                .update(cx, |s, cx| s.set_value("", window, cx));
+            let next_sort = self.resolve_sort_for_location(&loc, prev_sort);
+            if let Some(tab) = self.active_tab_mut() {
+                tab.model.pane_mut(side).sort = next_sort;
+                let display = loc.display_path();
+                let ui = tab.pane_ui_mut(side);
+                ui.editing_address = false;
+                ui.address_input
+                    .update(cx, |s, cx| s.set_value(display, window, cx));
+                ui.filter_input
+                    .update(cx, |s, cx| s.set_value("", window, cx));
+            }
             self.reload_pane_by_id(tab_id, side, cx);
             self.rebind_watcher(tab_id, side);
             self.save_session(Some(window));
@@ -3298,14 +3338,19 @@ impl Workspace {
             return;
         };
         let tab_id = tab.model.id;
+        let prev_sort = tab.model.pane(side).sort;
         if let Some(loc) = tab.model.pane_mut(side).go_up() {
-            let display = loc.display_path();
-            let ui = tab.pane_ui_mut(side);
-            ui.editing_address = false;
-            ui.address_input
-                .update(cx, |s, cx| s.set_value(display, window, cx));
-            ui.filter_input
-                .update(cx, |s, cx| s.set_value("", window, cx));
+            let next_sort = self.resolve_sort_for_location(&loc, prev_sort);
+            if let Some(tab) = self.active_tab_mut() {
+                tab.model.pane_mut(side).sort = next_sort;
+                let display = loc.display_path();
+                let ui = tab.pane_ui_mut(side);
+                ui.editing_address = false;
+                ui.address_input
+                    .update(cx, |s, cx| s.set_value(display, window, cx));
+                ui.filter_input
+                    .update(cx, |s, cx| s.set_value("", window, cx));
+            }
             self.reload_pane_by_id(tab_id, side, cx);
             self.rebind_watcher(tab_id, side);
             self.save_session(Some(window));
@@ -3759,19 +3804,192 @@ impl Workspace {
         }
     }
 
+    pub fn resolve_sort_for_location(&self, loc: &Location, current_sort: SortSpec) -> SortSpec {
+        if self.settings.remember_folder_sort && location_sort_key(loc).is_some() {
+            self.folder_sorts.resolve(loc)
+        } else {
+            current_sort
+        }
+    }
+
+    pub fn current_folder_has_custom_sort(&self, side: PaneSide) -> bool {
+        if !self.settings.remember_folder_sort {
+            return false;
+        }
+        self.active_tab()
+            .is_some_and(|tab| self.folder_sorts.has_override(&tab.model.pane(side).location))
+    }
+
+    fn sync_sort_across_matching_panes(&mut self, loc: &Location, sort: SortSpec) {
+        let Some(target_key) = location_sort_key(loc) else {
+            return;
+        };
+        for tab in &mut self.tabs {
+            if location_sort_key(&tab.model.left.location).as_deref() == Some(target_key.as_str())
+                && tab.model.left.sort != sort
+            {
+                tab.model.left.sort = sort;
+                tab.model.left.resort();
+            }
+            if let Some(right) = tab.model.right.as_mut()
+                && location_sort_key(&right.location).as_deref() == Some(target_key.as_str())
+                && right.sort != sort
+            {
+                right.sort = sort;
+                right.resort();
+            }
+        }
+    }
+
     pub fn toggle_sort_column(
         &mut self,
         side: PaneSide,
         column: SortColumn,
         cx: &mut Context<Self>,
     ) {
-        if let Some(tab) = self.active_tab_mut() {
+        let updated = if let Some(tab) = self.active_tab_mut() {
             let pane = tab.model.pane_mut(side);
             pane.sort.toggle_column(column);
             pane.resort();
+            Some((pane.location.clone(), pane.sort))
+        } else {
+            None
+        };
+        if let Some((loc, new_sort)) = updated {
+            if self.settings.remember_folder_sort {
+                self.folder_sorts.set(&loc, new_sort);
+                let _ = self.folder_sorts.save();
+                self.sync_sort_across_matching_panes(&loc, new_sort);
+            }
             self.save_session(None);
             cx.notify();
         }
+    }
+
+    pub fn toggle_sort_folders_first(&mut self, side: PaneSide, cx: &mut Context<Self>) {
+        let updated = if let Some(tab) = self.active_tab_mut() {
+            let pane = tab.model.pane_mut(side);
+            pane.sort.folders_first = !pane.sort.folders_first;
+            pane.resort();
+            Some((pane.location.clone(), pane.sort))
+        } else {
+            None
+        };
+        if let Some((loc, new_sort)) = updated {
+            if self.settings.remember_folder_sort {
+                self.folder_sorts.set(&loc, new_sort);
+                let _ = self.folder_sorts.save();
+                self.sync_sort_across_matching_panes(&loc, new_sort);
+            }
+            self.save_session(None);
+            cx.notify();
+        }
+    }
+
+    pub fn reset_current_folder_sort(&mut self, side: PaneSide, cx: &mut Context<Self>) {
+        let loc = self
+            .active_tab()
+            .map(|t| t.model.pane(side).location.clone());
+        if let Some(loc) = loc {
+            self.folder_sorts.reset(&loc);
+            let _ = self.folder_sorts.save();
+            if let Some(tab) = self.active_tab_mut() {
+                let pane = tab.model.pane_mut(side);
+                pane.sort = SortSpec::default();
+                pane.resort();
+            }
+            self.sync_sort_across_matching_panes(&loc, SortSpec::default());
+            self.save_session(None);
+            self.set_toast_simple(i18n::tr("sort.folder_sort_reset_toast"), ToastKind::Info, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn reset_all_folder_sorts(&mut self, cx: &mut Context<Self>) {
+        self.folder_sorts.clear();
+        let _ = self.folder_sorts.save();
+        for tab in &mut self.tabs {
+            if location_sort_key(&tab.model.left.location).is_some()
+                && tab.model.left.sort != SortSpec::default()
+            {
+                tab.model.left.sort = SortSpec::default();
+                tab.model.left.resort();
+            }
+            if let Some(right) = tab.model.right.as_mut()
+                && location_sort_key(&right.location).is_some()
+                && right.sort != SortSpec::default()
+            {
+                right.sort = SortSpec::default();
+                right.resort();
+            }
+        }
+        self.save_session(None);
+        self.set_toast_simple(
+            i18n::tr("sort.folder_sorts_cleared_toast"),
+            ToastKind::Info,
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub fn toggle_remember_folder_sort(&mut self, cx: &mut Context<Self>) {
+        self.settings.remember_folder_sort = !self.settings.remember_folder_sort;
+        let _ = self.settings.save();
+        if self.settings.remember_folder_sort {
+            for tab in &mut self.tabs {
+                if location_sort_key(&tab.model.left.location).is_some() {
+                    let target_sort = self.folder_sorts.resolve(&tab.model.left.location);
+                    if tab.model.left.sort != target_sort {
+                        tab.model.left.sort = target_sort;
+                        tab.model.left.resort();
+                    }
+                }
+                if let Some(right) = tab.model.right.as_mut()
+                    && location_sort_key(&right.location).is_some()
+                {
+                    let target_sort = self.folder_sorts.resolve(&right.location);
+                    if right.sort != target_sort {
+                        right.sort = target_sort;
+                        right.resort();
+                    }
+                }
+            }
+        }
+        if let Some(bus) = cx.try_global::<AppCommandBus>() {
+            let _ = bus
+                .tx
+                .unbounded_send(AppCommand::SyncRememberFolderSort(
+                    self.settings.remember_folder_sort,
+                ));
+        }
+        cx.notify();
+    }
+
+    pub fn set_language(&mut self, language: String, cx: &mut Context<Self>) {
+        let normalized = if language.trim().eq_ignore_ascii_case("auto") {
+            "auto".to_string()
+        } else {
+            i18n::match_supported_locale(&language).to_string()
+        };
+        self.settings.language = normalized.clone();
+        let resolved = i18n::apply_language_setting(&normalized);
+        let _ = self.settings.save();
+        if let Some(bus) = cx.try_global::<AppCommandBus>() {
+            let _ = bus
+                .tx
+                .unbounded_send(AppCommand::SyncLanguage(normalized.clone()));
+        }
+        let display_name = if normalized == "auto" {
+            i18n::tr("settings.lang_system_option")
+        } else {
+            i18n::language_info(resolved).native_name.to_string()
+        };
+        self.set_toast_simple(
+            i18n::tr1("settings.lang_changed_toast", "name", display_name),
+            ToastKind::Success,
+            cx,
+        );
+        cx.notify();
     }
 
     pub fn handle_entry_left_click(
@@ -7617,6 +7835,7 @@ impl Workspace {
         let prev_icon_style = self.settings.icon_style;
         self.system_is_dark = system_prefers_dark_mode();
         self.settings = loaded.settings;
+        i18n::apply_language_setting(&self.settings.language);
         self.effective_colors = loaded.effective_colors;
         self.theme_mode_override = loaded.theme_mode_override;
         self.active_theme_name = loaded.theme_name;
@@ -8781,11 +9000,17 @@ impl Workspace {
             if !was_split {
                 self.toggle_split_active_tab(window, cx);
             }
+            let prev_sort = self
+                .active_tab()
+                .map(|t| t.model.pane(target_side).sort)
+                .unwrap_or_default();
+            let resolved_sort = self.resolve_sort_for_location(&target, prev_sort);
             let tab = self.active_tab_mut()?;
             let tab_id = tab.model.id;
             tab.model.active_pane = target_side;
             let pane = tab.model.pane_mut(target_side);
             pane.navigate_to(target.clone());
+            pane.sort = resolved_sort;
             pane.entries.clear();
             pane.filtered_indices.clear();
             pane.loading = true;
@@ -8813,6 +9038,7 @@ impl Workspace {
                 self.settings.default_view_mode,
                 self.settings.show_hidden_files,
             );
+            model.left.sort = self.resolve_sort_for_location(&target, SortSpec::default());
             model.left.loading = true;
             model.left.load_generation = model.left.load_generation.wrapping_add(1);
             let tab_id = model.id;
@@ -8835,10 +9061,16 @@ impl Workspace {
             .active_tab()
             .map(|t| t.model.active_pane)
             .unwrap_or(PaneSide::Left);
+        let prev_sort = self
+            .active_tab()
+            .map(|t| t.model.pane(side).sort)
+            .unwrap_or_default();
+        let resolved_sort = self.resolve_sort_for_location(&target, prev_sort);
         let tab = self.active_tab_mut()?;
         let tab_id = tab.model.id;
         let pane = tab.model.pane_mut(side);
         pane.navigate_to(target.clone());
+        pane.sort = resolved_sort;
         pane.entries.clear();
         pane.filtered_indices.clear();
         pane.loading = true;

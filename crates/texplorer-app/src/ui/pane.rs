@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 use texplorer_core::{GroupBy, Location, PaneSide, ViewMode};
 
+use crate::i18n;
 use crate::theme::{
     Palette, RADIUS_CONTROL, RADIUS_ROW, format_size, full_hit_input, path_tooltip, soft_tint,
     solid,
@@ -308,7 +309,7 @@ pub fn render_pane(
                                 .ghost()
                                 .disabled(!can_back)
                                 .icon(LucideIcon::ArrowLeft)
-                                .tooltip("Back (Alt+Left)")
+                                .tooltip(i18n::tr("nav.back_tooltip"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.go_back(side, window, cx);
                                 })),
@@ -319,7 +320,7 @@ pub fn render_pane(
                                 .ghost()
                                 .disabled(!can_forward)
                                 .icon(LucideIcon::ArrowRight)
-                                .tooltip("Forward (Alt+Right)")
+                                .tooltip(i18n::tr("nav.forward_tooltip"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.go_forward(side, window, cx);
                                 })),
@@ -330,7 +331,7 @@ pub fn render_pane(
                                 .ghost()
                                 .disabled(!can_up)
                                 .icon(LucideIcon::ArrowUp)
-                                .tooltip("Up (Alt+Up)")
+                                .tooltip(i18n::tr("nav.up_tooltip"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.go_up(side, window, cx);
                                 })),
@@ -340,7 +341,7 @@ pub fn render_pane(
                                 .with_size(Size::XSmall)
                                 .ghost()
                                 .icon(LucideIcon::RefreshCw)
-                                .tooltip("Refresh (F5)")
+                                .tooltip(i18n::tr("nav.refresh_tooltip"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.refresh_pane(side, window, cx);
                                 })),
@@ -482,9 +483,9 @@ pub fn render_pane(
                                 this.cycle_pane_group_by(side, cx);
                             }))
                             .child(match group_by {
-                                GroupBy::None => "Group",
-                                GroupBy::Type => "Type",
-                                GroupBy::DateModified => "Date",
+                                GroupBy::None => i18n::tr("view.group"),
+                                GroupBy::Type => i18n::tr("view.group_short_type"),
+                                GroupBy::DateModified => i18n::tr("view.group_short_date"),
                             }),
                     )
                     .child(
@@ -532,19 +533,38 @@ pub fn render_pane(
             let summary: SharedString = if let Some(err) = pane_error {
                 err.into()
             } else if is_loading {
-                "Loading directory...".into()
+                i18n::tr("view.loading_dir").into()
             } else if selected_count > 0 {
                 if selected_bytes > 0 {
-                    format!(
-                        "{total_visible} items  •  {selected_count} selected ({})",
-                        format_size(selected_bytes, unit)
+                    i18n::tr3(
+                        "view.items_selected_size",
+                        "total",
+                        total_visible,
+                        "selected",
+                        selected_count,
+                        "size",
+                        format_size(selected_bytes, unit),
                     )
                     .into()
                 } else {
-                    format!("{total_visible} items  •  {selected_count} selected").into()
+                    i18n::tr2(
+                        "view.items_selected",
+                        "total",
+                        total_visible,
+                        "selected",
+                        selected_count,
+                    )
+                    .into()
                 }
             } else {
-                format!("{total_visible} items").into()
+                i18n::tr1("view.items_count", "count", total_visible).into()
+            };
+
+            let custom_sort_badge: Option<SharedString> = if ws.current_folder_has_custom_sort(side) {
+                let arrow = if model.sort.descending { "↓" } else { "↑" };
+                Some(format!("{} {arrow}", i18n::sort_column_label(model.sort.column)).into())
+            } else {
+                None
             };
 
             let has_err = model.error.is_some();
@@ -597,19 +617,44 @@ pub fn render_pane(
                             .child(summary)
                             .into_any_element()
                     })
-                    .when(filter_non_empty, |inner| {
-                        inner.child(
-                            div()
-                                .px_1p5()
-                                .rounded(px(3.))
-                                .bg(solid(p.bg_elevated))
-                                .border_1()
-                                .border_color(solid(p.border))
-                                .text_size(px(12.))
-                                .text_color(solid(p.text_secondary))
-                                .child("Filtered"),
-                        )
-                    }),
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .flex_shrink_0()
+                            .when_some(custom_sort_badge, |inner, badge| {
+                                inner.child(
+                                    div()
+                                        .id((side_tag, 108usize))
+                                        .px_1p5()
+                                        .rounded(px(3.))
+                                        .cursor_pointer()
+                                        .bg(soft_tint(p.accent_primary, 0.14))
+                                        .border_1()
+                                        .border_color(soft_tint(p.accent_primary, 0.35))
+                                        .text_size(px(11.5))
+                                        .text_color(solid(p.accent_primary))
+                                        .hover(move |s| s.bg(soft_tint(p.accent_primary, 0.24)))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.reset_current_folder_sort(side, cx);
+                                        }))
+                                        .child(badge),
+                                )
+                            })
+                            .when(filter_non_empty, |inner| {
+                                inner.child(
+                                    div()
+                                        .px_1p5()
+                                        .rounded(px(3.))
+                                        .bg(solid(p.bg_elevated))
+                                        .border_1()
+                                        .border_color(solid(p.border))
+                                        .text_size(px(12.))
+                                        .text_color(solid(p.text_secondary))
+                                        .child(i18n::tr("nav.filter_placeholder").trim_end_matches('.').to_string()),
+                                )
+                            }),
+                    ),
             )
         })
         .into_any_element()

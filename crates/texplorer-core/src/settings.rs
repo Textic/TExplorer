@@ -601,6 +601,8 @@ fn paths_match(a: &Path, b: &Path) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
+    /// UI language code (`"en"` by default; supports `"es"`, `"pt-BR"`, `"fr"`, `"de"`, `"zh-CN"`, or `"auto"`).
+    pub language: String,
     pub theme: ThemePreset,
     pub accent: AccentPreset,
     pub theme_file: Option<String>,
@@ -639,6 +641,7 @@ pub struct AppSettings {
     pub start_minimized_with_windows: bool,
     pub native_context_menu_default: bool,
     pub restore_tabs_on_startup: bool,
+    pub remember_folder_sort: bool,
     pub sync_gtk_bookmarks: bool,
     pub sidebar_section_order: Vec<SidebarSection>,
     pub hidden_sidebar_sections: Vec<SidebarSection>,
@@ -665,6 +668,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            language: "en".to_string(),
             theme: ThemePreset::FilesSystem,
             accent: AccentPreset::FilesBlue,
             theme_file: None,
@@ -703,6 +707,7 @@ impl Default for AppSettings {
             start_minimized_with_windows: false,
             native_context_menu_default: false,
             restore_tabs_on_startup: true,
+            remember_folder_sort: true,
             sync_gtk_bookmarks: true,
             sidebar_section_order: SidebarSection::DEFAULT_ORDER.to_vec(),
             hidden_sidebar_sections: Vec::new(),
@@ -742,6 +747,12 @@ impl AppSettings {
         self.radius = self.radius.min(16);
         self.row_radius = self.row_radius.min(20);
         self.quicklook_video_volume = self.quicklook_video_volume.min(100);
+        let trimmed_lang = self.language.trim();
+        if trimmed_lang.is_empty() {
+            self.language = "en".to_string();
+        } else if trimmed_lang.len() != self.language.len() {
+            self.language = trimmed_lang.to_string();
+        }
         if self.icon_theme.trim().is_empty() {
             self.icon_theme = "auto".to_string();
         }

@@ -17,6 +17,7 @@ use texplorer_core::{
     SortSpec,
 };
 
+use crate::i18n;
 use crate::theme::{
     Palette, RADIUS_CONTROL, RADIUS_ROW, drive_kind_icon, file_kind_visual, format_size,
     format_timestamp, known_folder_icon, soft_tint, solid, usage_bar_color,
@@ -311,7 +312,7 @@ pub fn render_home_view(
             el.child(
                 v_flex()
                     .gap_2p5()
-                    .child(home_section_header("Quick Access", p))
+                    .child(home_section_header(i18n::tr("view.home_quick_access"), p))
                     .child(
                         div()
                             .w_full()
@@ -457,10 +458,12 @@ pub fn render_home_view(
                             let title: SharedString = vol.display_name().into();
                             let fs_label: SharedString = vol.file_system.clone().into();
                             let pct_label: SharedString = format!("{:.0}%", frac * 100.0).into();
-                            let space_label: SharedString = format!(
-                                "{} free of {}",
+                            let space_label: SharedString = i18n::tr2(
+                                "view.home_free_of",
+                                "free",
                                 format_size(vol.free_bytes, unit),
-                                format_size(vol.total_bytes, unit)
+                                "total",
+                                format_size(vol.total_bytes, unit),
                             )
                             .into();
 
@@ -903,7 +906,7 @@ pub fn render_trash_view(
                                 Button::new("trash-restore-all")
                                     .with_size(Size::XSmall)
                                     .primary()
-                                    .label("Restore All")
+                                    .label(i18n::tr("view.trash_restore_all"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.restore_all_trash_action(cx);
                                     })),
@@ -913,9 +916,9 @@ pub fn render_trash_view(
                                     .with_size(Size::XSmall)
                                     .danger()
                                     .label(if cfg!(target_os = "windows") {
-                                        "Empty Recycle Bin"
+                                        i18n::tr("view.trash_empty_btn")
                                     } else {
-                                        "Empty Trash"
+                                        i18n::tr("view.trash_empty_btn_unix")
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.empty_trash_action(cx);
@@ -1207,7 +1210,7 @@ pub fn render_details_view(
                                 .items_center()
                                 .child(sort_header_cell(
                                     side,
-                                    "Name",
+                                    i18n::tr("view.col_name").into(),
                                     SortColumn::Name,
                                     sort,
                                     None,
@@ -1227,7 +1230,7 @@ pub fn render_details_view(
                                     .items_center()
                                     .child(sort_header_cell(
                                         side,
-                                        "Date Modified",
+                                        i18n::tr("view.col_modified").into(),
                                         SortColumn::Modified,
                                         sort,
                                         None,
@@ -1248,7 +1251,7 @@ pub fn render_details_view(
                                     .items_center()
                                     .child(sort_header_cell(
                                         side,
-                                        "Type",
+                                        i18n::tr("view.col_type").into(),
                                         SortColumn::Type,
                                         sort,
                                         None,
@@ -1269,7 +1272,7 @@ pub fn render_details_view(
                                     .items_center()
                                     .child(sort_header_cell(
                                         side,
-                                        "Size",
+                                        i18n::tr("view.col_size").into(),
                                         SortColumn::Size,
                                         sort,
                                         None,
@@ -2876,7 +2879,7 @@ fn column_resize_handle(
 #[allow(clippy::too_many_arguments)]
 fn sort_header_cell(
     side: PaneSide,
-    label: &'static str,
+    label: SharedString,
     column: SortColumn,
     sort: SortSpec,
     width_px: Option<f32>,
@@ -2933,12 +2936,12 @@ fn sort_header_cell(
         })
 }
 
-fn home_section_header(title: &'static str, p: Palette) -> impl IntoElement {
+fn home_section_header(title: impl Into<SharedString>, p: Palette) -> impl IntoElement {
     div()
         .text_xs()
         .font_semibold()
         .text_color(solid(p.text_secondary))
-        .child(title)
+        .child(title.into())
 }
 
 fn render_empty_state(
@@ -2948,18 +2951,18 @@ fn render_empty_state(
     p: Palette,
 ) -> impl IntoElement {
     let (headline, helper): (SharedString, SharedString) = if loading {
-        ("Loading folder".into(), "Reading directory entries...".into())
+        (i18n::tr("common.loading").into(), i18n::tr("view.loading_dir").into())
     } else if let Some(err) = error {
-        ("Unable to open folder".into(), err.into())
+        (i18n::tr("view.empty_folder").into(), err.into())
     } else if filtered {
         (
-            "No matching items".into(),
-            "Clear the filter box to see all items in this folder.".into(),
+            i18n::tr("view.empty_filter").into(),
+            i18n::tr("common.clear").into(),
         )
     } else {
         (
-            "This folder is empty".into(),
-            "Create a new folder with Ctrl+Shift+N or drop items here.".into(),
+            i18n::tr("view.empty_folder").into(),
+            "".into(),
         )
     };
 

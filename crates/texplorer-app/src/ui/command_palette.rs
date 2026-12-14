@@ -41,6 +41,9 @@ pub enum PaletteCommand {
     ToggleHidden,
     ToggleTabs,
     ToggleFileListScrollbar,
+    TogglePerFolderSort,
+    ResetCurrentFolderSort,
+    ResetAllFolderSorts,
     ToggleRestoreSession,
     ViewMode(ViewMode),
     NewFolder,
@@ -50,6 +53,7 @@ pub enum PaletteCommand {
     OpenTerminal,
     OpenEditor,
     OpenSettings,
+    OpenLanguageSettings,
     OpenShortcutsSettings,
     RebuildMftIndex,
     CheckUpdates,
@@ -274,6 +278,33 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             cmd: PaletteCommand::ToggleFileListScrollbar,
         },
         PaletteItem {
+            id: "cp-per-folder-sort",
+            category: "View",
+            title: "Toggle Per-Folder Sorting",
+            shortcut_action: None,
+            static_shortcut: None,
+            icon: LucideIcon::LayoutList,
+            cmd: PaletteCommand::TogglePerFolderSort,
+        },
+        PaletteItem {
+            id: "cp-reset-folder-sort",
+            category: "View",
+            title: "Reset Current Folder Sort to Default",
+            shortcut_action: None,
+            static_shortcut: None,
+            icon: LucideIcon::RefreshCw,
+            cmd: PaletteCommand::ResetCurrentFolderSort,
+        },
+        PaletteItem {
+            id: "cp-reset-all-folder-sorts",
+            category: "View",
+            title: "Reset All Saved Folder Sorts",
+            shortcut_action: None,
+            static_shortcut: None,
+            icon: LucideIcon::RefreshCw,
+            cmd: PaletteCommand::ResetAllFolderSorts,
+        },
+        PaletteItem {
             id: "cp-restore-session",
             category: "App",
             title: "Toggle Restore Tabs & Window on Startup",
@@ -371,6 +402,15 @@ pub fn all_palette_items() -> Vec<PaletteItem> {
             static_shortcut: None,
             icon: LucideIcon::Settings,
             cmd: PaletteCommand::OpenSettings,
+        },
+        PaletteItem {
+            id: "cp-language",
+            category: "App",
+            title: "Language Settings (English, Español, Português, ...)",
+            shortcut_action: None,
+            static_shortcut: None,
+            icon: LucideIcon::Globe,
+            cmd: PaletteCommand::OpenLanguageSettings,
         },
         PaletteItem {
             id: "cp-shortcuts",
@@ -504,6 +544,9 @@ pub fn execute_palette_command(
         PaletteCommand::ToggleHidden => ws.toggle_hidden_for_pane(side, cx),
         PaletteCommand::ToggleTabs => ws.toggle_show_tabs(cx),
         PaletteCommand::ToggleFileListScrollbar => ws.toggle_file_list_scrollbar(cx),
+        PaletteCommand::TogglePerFolderSort => ws.toggle_remember_folder_sort(cx),
+        PaletteCommand::ResetCurrentFolderSort => ws.reset_current_folder_sort(side, cx),
+        PaletteCommand::ResetAllFolderSorts => ws.reset_all_folder_sorts(cx),
         PaletteCommand::ToggleRestoreSession => ws.toggle_restore_tabs_on_startup(window, cx),
         PaletteCommand::ViewMode(m) => ws.set_pane_view_mode(side, m, cx),
         PaletteCommand::NewFolder => {
@@ -548,6 +591,9 @@ pub fn execute_palette_command(
             }
         }
         PaletteCommand::OpenSettings => ws.open_settings_modal(window, cx),
+        PaletteCommand::OpenLanguageSettings => {
+            ws.open_settings_category(SettingsCategory::Language, window, cx);
+        }
         PaletteCommand::OpenShortcutsSettings => {
             ws.open_settings_category(SettingsCategory::Shortcuts, window, cx);
         }

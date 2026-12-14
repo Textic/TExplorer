@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 use texplorer_core::Location;
 
+use crate::i18n;
 use crate::theme::{Palette, RADIUS_CONTROL, path_tooltip, soft_tint, solid};
 use crate::ui::motion::{animate_spinner, animate_tab_enter};
 use crate::ui::workspace::Workspace;
@@ -94,7 +95,7 @@ pub fn render_header(
                         .with_size(Size::XSmall)
                         .ghost()
                         .icon(IconName::PanelLeft)
-                        .tooltip("Toggle Sidebar (Ctrl+B)")
+                        .tooltip(i18n::tr("nav.toggle_sidebar"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.toggle_sidebar(cx);
                         })),
@@ -114,7 +115,12 @@ pub fn render_header(
                     .children(ws.tabs.iter().enumerate().map(|(idx, tab)| {
                         let is_active = idx == active_tab;
                         let tab_anim_key = tab.model.id.as_u128() as u64;
-                        let title: SharedString = tab.model.title().into();
+                        let title: SharedString = match tab.model.active_pane_ref().location {
+                            Location::Home => i18n::tr("nav.home").into(),
+                            Location::Trash => i18n::trash_label().into(),
+                            Location::DiskAnalyzer => i18n::tr("nav.disk_analyzer").into(),
+                            _ => tab.model.title().into(),
+                        };
                         let tab_full_path: SharedString =
                             tab.model.active_pane_ref().location.display_path().into();
                         let is_split = tab.model.split_enabled;
@@ -235,7 +241,7 @@ pub fn render_header(
                             .with_size(Size::XSmall)
                             .ghost()
                             .icon(LucideIcon::Plus)
-                            .tooltip("New Tab (Ctrl+T)")
+                            .tooltip(i18n::tr("nav.new_tab"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_new_tab(Location::Home, window, cx);
                             })),
@@ -318,7 +324,7 @@ pub fn render_header(
                             this.open_global_search(window, cx);
                         }))
                         .child(Icon::new(LucideIcon::Search).xsmall())
-                        .child(div().text_xs().font_medium().child("Search"))
+                        .child(div().text_xs().font_medium().child(i18n::tr("common.search")))
                         .child(
                             div()
                                 .text_size(px(12.))
@@ -357,14 +363,14 @@ pub fn render_header(
                             this.toggle_split_active_tab(window, cx);
                         }))
                         .child(Icon::new(LucideIcon::Columns2).xsmall())
-                        .child(div().text_xs().font_medium().child("Split")),
+                        .child(div().text_xs().font_medium().child(i18n::tr("nav.split_pane"))),
                 )
                 .child(
                     Button::new("hdr-toggle-inspector")
                         .with_size(Size::XSmall)
                         .ghost()
                         .icon(IconName::PanelRight)
-                        .tooltip("Toggle Preview & Inspector (Alt+P)")
+                        .tooltip(i18n::tr("nav.toggle_inspector"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.toggle_inspector(cx);
                         })),
@@ -374,7 +380,7 @@ pub fn render_header(
                         .with_size(Size::XSmall)
                         .ghost()
                         .icon(IconName::Settings)
-                        .tooltip("Settings (Ctrl+,)")
+                        .tooltip(i18n::tr("nav.settings"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_settings_modal(window, cx);
                         })),

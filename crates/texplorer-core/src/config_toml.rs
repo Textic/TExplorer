@@ -521,6 +521,7 @@ struct TomlConfigDocument {
     network: Option<Vec<NetworkConnection>>,
     scripts: Option<Vec<CustomScript>>,
     // Flat fallback keys (if a user writes unsectioned keys at top-level)
+    language: Option<String>,
     theme: Option<ThemePreset>,
     accent: Option<AccentPreset>,
     theme_file: Option<String>,
@@ -561,6 +562,7 @@ struct TomlConfigDocument {
     start_minimized_with_windows: Option<bool>,
     native_context_menu_default: Option<bool>,
     restore_tabs_on_startup: Option<bool>,
+    remember_folder_sort: Option<bool>,
     sync_gtk_bookmarks: Option<bool>,
     sidebar_section_order: Option<Vec<SidebarSection>>,
     hidden_sidebar_sections: Option<Vec<SidebarSection>>,
@@ -583,6 +585,7 @@ struct TomlConfigDocument {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct TomlAppearance {
+    language: Option<String>,
     theme: Option<ThemePreset>,
     accent: Option<AccentPreset>,
     theme_file: Option<String>,
@@ -640,6 +643,7 @@ struct TomlLayout {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct TomlBehavior {
+    language: Option<String>,
     calculate_folder_sizes: Option<bool>,
     use_mft_service: Option<bool>,
     auto_check_updates: Option<bool>,
@@ -650,6 +654,7 @@ struct TomlBehavior {
     start_minimized_with_windows: Option<bool>,
     native_context_menu_default: Option<bool>,
     restore_tabs_on_startup: Option<bool>,
+    remember_folder_sort: Option<bool>,
     sync_gtk_bookmarks: Option<bool>,
 }
 
@@ -694,6 +699,7 @@ pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
     let mut s = AppSettings::default();
 
     // Flat top-level keys first (lowest precedence)
+    if let Some(v) = doc.language { s.language = v; }
     if let Some(v) = doc.theme { s.theme = v; }
     if let Some(v) = doc.accent { s.accent = v; }
     if let Some(v) = doc.theme_file {
@@ -738,6 +744,7 @@ pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
     if let Some(v) = doc.start_minimized_with_windows { s.start_minimized_with_windows = v; }
     if let Some(v) = doc.native_context_menu_default { s.native_context_menu_default = v; }
     if let Some(v) = doc.restore_tabs_on_startup { s.restore_tabs_on_startup = v; }
+    if let Some(v) = doc.remember_folder_sort { s.remember_folder_sort = v; }
     if let Some(v) = doc.sync_gtk_bookmarks { s.sync_gtk_bookmarks = v; }
     if let Some(v) = doc.sidebar_section_order { s.sidebar_section_order = v; }
     if let Some(v) = doc.hidden_sidebar_sections { s.hidden_sidebar_sections = v; }
@@ -758,6 +765,7 @@ pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
 
     // Sectioned keys override flat keys
     if let Some(a) = doc.appearance {
+        if let Some(v) = a.language { s.language = v; }
         if let Some(v) = a.theme { s.theme = v; }
         if let Some(v) = a.accent { s.accent = v; }
         if let Some(v) = a.theme_file {
@@ -813,6 +821,7 @@ pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
     }
 
     if let Some(b) = doc.behavior {
+        if let Some(v) = b.language { s.language = v; }
         if let Some(v) = b.calculate_folder_sizes { s.calculate_folder_sizes = v; }
         if let Some(v) = b.use_mft_service { s.use_mft_service = v; }
         if let Some(v) = b.auto_check_updates { s.auto_check_updates = v; }
@@ -823,6 +832,7 @@ pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
         if let Some(v) = b.start_minimized_with_windows { s.start_minimized_with_windows = v; }
         if let Some(v) = b.native_context_menu_default { s.native_context_menu_default = v; }
         if let Some(v) = b.restore_tabs_on_startup { s.restore_tabs_on_startup = v; }
+        if let Some(v) = b.remember_folder_sort { s.remember_folder_sort = v; }
         if let Some(v) = b.sync_gtk_bookmarks { s.sync_gtk_bookmarks = v; }
     }
 
@@ -948,6 +958,7 @@ fn apply_settings_to_toml_doc(doc: &mut DocumentMut, s: &AppSettings) {
     // [appearance]
     {
         let t = ensure_table(doc, "appearance");
+        t["language"] = toml_edit::value(s.language.as_str());
         t["theme"] = toml_edit::value(s.theme.as_toml_str());
         t["accent"] = toml_edit::value(s.accent.as_toml_str());
         set_opt_str(t, "theme_file", &s.theme_file);
@@ -1077,6 +1088,7 @@ fn apply_settings_to_toml_doc(doc: &mut DocumentMut, s: &AppSettings) {
         t["start_minimized_with_windows"] = toml_edit::value(s.start_minimized_with_windows);
         t["native_context_menu_default"] = toml_edit::value(s.native_context_menu_default);
         t["restore_tabs_on_startup"] = toml_edit::value(s.restore_tabs_on_startup);
+        t["remember_folder_sort"] = toml_edit::value(s.remember_folder_sort);
         t["sync_gtk_bookmarks"] = toml_edit::value(s.sync_gtk_bookmarks);
     }
 
@@ -1160,6 +1172,8 @@ const STARTER_TEMPLATE: &str = r###"# ==========================================
 # Changes made in the Settings UI preserve your comments in this file.
 
 [appearance]
+# UI language: "en" (default) | "es" | "pt-BR" | "fr" | "de" | "zh-CN" | "auto"
+language = "en"
 # Preset: "files_system" | "files_dark" | "files_light" | "obsidian_dark"
 theme = "files_system"
 # Accent: "files_blue" | "files_cobalt" | "files_teal" | "emerald" | "violet" | "monochrome"
@@ -1230,6 +1244,7 @@ calculate_folder_sizes = true
 use_mft_service = true
 auto_check_updates = true
 restore_tabs_on_startup = true
+remember_folder_sort = true
 sync_gtk_bookmarks = true
 
 [tools]

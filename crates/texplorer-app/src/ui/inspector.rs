@@ -16,6 +16,7 @@ use texplorer_platform::FileLockStatus;
 use texplorer_vfs::hash::{FileHashes, verify_hash_match};
 
 use crate::preview::PreviewPayload;
+use crate::i18n;
 use crate::theme::{
     Palette, RADIUS_CONTROL, RADIUS_ROW, file_kind_visual, format_size, format_timestamp,
     full_hit_input, soft_tint, solid,
@@ -63,7 +64,7 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                         .text_xs()
                         .font_semibold()
                         .text_color(solid(p.text_secondary))
-                        .child("INSPECTOR"),
+                        .child(i18n::tr("modal.inspector_title").to_uppercase()),
                 )
                 .child(
                     h_flex()
@@ -111,7 +112,7 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                     div()
                         .text_xs()
                         .text_color(solid(p.text_muted))
-                        .child("Select a file or folder to inspect or press Space for QuickLook."),
+                        .child(i18n::tr("modal.inspector_no_selection")),
                 )
                 .into_any_element(),
             Some(entry) => {

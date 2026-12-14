@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+rust_i18n::i18n!("locales", fallback = "en");
+
+pub mod i18n;
 mod preview;
 mod theme;
 mod ui;
@@ -795,6 +798,7 @@ fn main() {
             .detach();
 
             apply_workspace_keybindings(&initial_settings, cx);
+            i18n::apply_language_setting(&initial_settings.language);
 
             let windows: Rc<RefCell<Vec<ManagedWindow>>> = Rc::new(RefCell::new(Vec::new()));
             let tray_guard: Rc<RefCell<Option<TrayIconGuard>>> = Rc::new(RefCell::new(None));
@@ -909,6 +913,7 @@ fn main() {
                                     );
                                     theme::apply_theme(p, &loaded.settings, cx);
                                     apply_workspace_keybindings(&loaded.settings, cx);
+                                    i18n::apply_language_setting(&loaded.settings.language);
                                 }
                                 let targets: Vec<(AnyWindowHandle, Entity<Workspace>)> = ev_windows
                                     .borrow()
@@ -989,6 +994,38 @@ fn main() {
                                     let _ = handle.update(cx, |_, _, cx| {
                                         ws.update(cx, |ws, cx| {
                                             ws.settings.show_file_list_scrollbar = visible;
+                                            cx.notify();
+                                        });
+                                    });
+                                }
+                            }
+                            AppEvent::Command(AppCommand::SyncRememberFolderSort(enabled)) => {
+                                let targets: Vec<(AnyWindowHandle, Entity<Workspace>)> = ev_windows
+                                    .borrow()
+                                    .iter()
+                                    .map(|w| (w.handle, w.workspace.clone()))
+                                    .collect();
+                                for (handle, ws) in targets {
+                                    let _ = handle.update(cx, |_, _, cx| {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.settings.remember_folder_sort = enabled;
+                                            cx.notify();
+                                        });
+                                    });
+                                }
+                            }
+                            AppEvent::Command(AppCommand::SyncLanguage(language)) => {
+                                i18n::apply_language_setting(&language);
+                                let targets: Vec<(AnyWindowHandle, Entity<Workspace>)> = ev_windows
+                                    .borrow()
+                                    .iter()
+                                    .map(|w| (w.handle, w.workspace.clone()))
+                                    .collect();
+                                for (handle, ws) in targets {
+                                    let lang = language.clone();
+                                    let _ = handle.update(cx, |_, _, cx| {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.settings.language = lang;
                                             cx.notify();
                                         });
                                     });
