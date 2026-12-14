@@ -24,6 +24,7 @@ use texplorer_mft::IndexServiceInstallState;
 use texplorer_platform::{DefaultExplorerStatus, DesktopAppEntry, supports_native_mica};
 use uuid::Uuid;
 
+use crate::i18n;
 use crate::theme::{
     Palette, RADIUS_CONTROL, RADIUS_ROW, full_hit_input, known_folder_icon, soft_tint, solid,
 };
@@ -56,6 +57,7 @@ impl Render for EmptySliderDragView {
 pub enum SettingsCategory {
     #[default]
     Appearance,
+    Language,
     Interface,
     Shortcuts,
     Search,
@@ -76,6 +78,7 @@ impl SettingsCategory {
     #[cfg(target_os = "windows")]
     pub const ALL: &'static [Self] = &[
         Self::Appearance,
+        Self::Language,
         Self::Interface,
         Self::Shortcuts,
         Self::Search,
@@ -86,6 +89,7 @@ impl SettingsCategory {
     #[cfg(not(target_os = "windows"))]
     pub const ALL: &'static [Self] = &[
         Self::Appearance,
+        Self::Language,
         Self::Interface,
         Self::Shortcuts,
         Self::Search,
@@ -95,6 +99,7 @@ impl SettingsCategory {
     pub fn id(self) -> &'static str {
         match self {
             Self::Appearance => "set-cat-appearance",
+            Self::Language => "set-cat-language",
             Self::Interface => "set-cat-interface",
             Self::Shortcuts => "set-cat-shortcuts",
             Self::Search => "set-cat-search",
@@ -103,20 +108,22 @@ impl SettingsCategory {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Appearance => "Appearance",
-            Self::Interface => "Interface & Sidebar",
-            Self::Shortcuts => "Shortcuts",
-            Self::Search => "Search & Indexing",
-            Self::Windows => "Windows Integration",
-            Self::Updates => "Updates & About",
-        }
+    pub fn label(self) -> String {
+        i18n::tr(match self {
+            Self::Appearance => "settings.cat_appearance",
+            Self::Language => "settings.cat_language",
+            Self::Interface => "settings.cat_interface",
+            Self::Shortcuts => "settings.cat_shortcuts",
+            Self::Search => "settings.cat_search",
+            Self::Windows => "settings.cat_windows",
+            Self::Updates => "settings.cat_updates",
+        })
     }
 
     pub fn icon(self) -> LucideIcon {
         match self {
             Self::Appearance => LucideIcon::Eye,
+            Self::Language => LucideIcon::Globe,
             Self::Interface => LucideIcon::LayoutList,
             Self::Shortcuts => LucideIcon::Keyboard,
             Self::Search => LucideIcon::Search,
@@ -387,7 +394,7 @@ fn render_text_prompt_card(
                         .child(
                             Button::new("prompt-cancel")
                                 .with_size(Size::Small)
-                                .label("Cancel")
+                                .label(i18n::tr("common.cancel"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.close_modal(cx);
                                 })),
@@ -799,7 +806,7 @@ fn render_settings_card(
 
     let appearance_section = v_flex()
         .gap_2()
-        .child(section_heading("APPEARANCE", p))
+        .child(section_heading(i18n::tr("settings.cat_appearance").to_uppercase(), p))
         .child(
             v_flex()
                 .rounded(px(RADIUS_ROW))
@@ -815,7 +822,7 @@ fn render_settings_card(
                         .border_b_1()
                         .border_color(solid(p.border_subtle))
                         .child(setting_label_shared(
-                            "Configuration File (config.toml)",
+                            i18n::tr("settings.config_file"),
                             config_status_note,
                             p,
                         ))
@@ -827,7 +834,7 @@ fn render_settings_card(
                                     Button::new("settings-open-config-toml")
                                         .with_size(Size::XSmall)
                                         .primary()
-                                        .label("Open config.toml")
+                                        .label(i18n::tr("settings.open_config_toml"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.open_config_file(cx);
                                         })),
@@ -836,7 +843,7 @@ fn render_settings_card(
                                     Button::new("settings-reload-config-toml")
                                         .with_size(Size::XSmall)
                                         .ghost()
-                                        .label("Reload")
+                                        .label(i18n::tr("settings.reload_config"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.request_config_reload(window, cx);
                                         })),
@@ -845,7 +852,7 @@ fn render_settings_card(
                                     Button::new("settings-open-config-dir")
                                         .with_size(Size::XSmall)
                                         .ghost()
-                                        .label("Open Config Folder")
+                                        .label(i18n::tr("settings.open_themes_folder"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.open_config_folder(window, cx);
                                         })),
@@ -874,8 +881,8 @@ fn render_settings_card(
                         .border_b_1()
                         .border_color(solid(p.border_subtle))
                         .child(setting_label(
-                            "UI Scale",
-                            "Scales typography and spacing across all windows (also ui_scale_pct in config.toml).",
+                            i18n::tr("settings.ui_scale"),
+                            i18n::tr("settings.ui_scale_desc"),
                             p,
                         ))
                         .child(
@@ -938,8 +945,8 @@ fn render_settings_card(
                         .border_b_1()
                         .border_color(solid(p.border_subtle))
                         .child(setting_label(
-                            "Grid Tile Size",
-                            "Controls card, icon, and thumbnail size in Grid view (grid_item_size in config.toml).",
+                            i18n::tr("settings.grid_tile_size"),
+                            i18n::tr("settings.grid_tile_size_desc"),
                             p,
                         ))
                         .child(
@@ -999,8 +1006,8 @@ fn render_settings_card(
                         .border_b_1()
                         .border_color(solid(p.border_subtle))
                         .child(setting_label(
-                            "Animations",
-                            ws.settings.animations.description(),
+                            i18n::tr("settings.animations"),
+                            i18n::animation_mode_desc(ws.settings.animations),
                             p,
                         ))
                         .child(
@@ -1012,7 +1019,7 @@ fn render_settings_card(
                                         format!("anim-mode-{}", mode.as_toml_str()).into();
                                     choice_pill(
                                         id,
-                                        mode.label(),
+                                        i18n::animation_mode_label(mode),
                                         ws.settings.animations == mode,
                                         p,
                                         cx.listener(move |this, _, _, cx| {
@@ -1029,7 +1036,7 @@ fn render_settings_card(
                         .gap_2()
                         .border_b_1()
                         .border_color(solid(p.border_subtle))
-                        .child(setting_label_shared("Theme Palette", theme_subtitle, p))
+                        .child(setting_label_shared(i18n::tr("settings.theme_preset"), theme_subtitle, p))
                         .child(h_flex().flex_wrap().gap_1p5().children(
                             ThemePreset::ALL.into_iter().map(|preset| {
                                 let active = ws.settings.theme == preset;
@@ -1091,7 +1098,7 @@ fn render_settings_card(
                                             } else {
                                                 solid(p.text_primary)
                                             })
-                                            .child(preset.short_label()),
+                                            .child(i18n::theme_preset_label(preset)),
                                     )
                             }),
                         )),
@@ -1104,8 +1111,8 @@ fn render_settings_card(
                         .border_b_1()
                         .border_color(solid(p.border_subtle))
                         .child(setting_label(
-                            "Accent Color",
-                            "Files accents appear first, followed by Obsidian accents.",
+                            i18n::tr("settings.accent_color"),
+                            i18n::tr("settings.accent_color_desc"),
                             p,
                         ))
                         .child(h_flex().flex_wrap().gap_1p5().children(
@@ -1154,7 +1161,7 @@ fn render_settings_card(
                                         div()
                                             .text_xs()
                                             .text_color(solid(p.text_primary))
-                                            .child(preset.short_label()),
+                                            .child(i18n::accent_preset_label(preset)),
                                     )
                             }),
                         )),
@@ -1179,7 +1186,7 @@ fn render_settings_card(
                         .border_b_1()
                         .border_color(solid(p.border_subtle))
                         .child(setting_label_shared(
-                            "Window Backdrop (Acrylic & Transparency)",
+                            i18n::tr("settings.window_backdrop"),
                             backdrop_note,
                             p,
                         ))
@@ -1194,7 +1201,7 @@ fn render_settings_card(
                                 };
                                 choice_pill(
                                     id,
-                                    mode.label(),
+                                    i18n::backdrop_label(mode),
                                     current_backdrop == mode,
                                     p,
                                     cx.listener(move |this, _, window, cx| {
@@ -1473,8 +1480,8 @@ fn render_settings_card(
                         .justify_between()
                         .gap_3()
                         .child(setting_label(
-                            "Default View Mode",
-                            "Layout used when opening new tabs or split panes.",
+                            i18n::tr("settings.default_view_mode"),
+                            i18n::tr("settings.default_view_mode"),
                             p,
                         ))
                         .child(
@@ -1483,7 +1490,7 @@ fn render_settings_card(
                                 .gap_1()
                                 .child(choice_pill(
                                     "dvm-details",
-                                    "Details",
+                                    i18n::tr("view.details"),
                                     ws.settings.default_view_mode == ViewMode::Details,
                                     p,
                                     cx.listener(|this, _, _, cx| {
@@ -1492,7 +1499,7 @@ fn render_settings_card(
                                 ))
                                 .child(choice_pill(
                                     "dvm-grid",
-                                    "Grid",
+                                    i18n::tr("view.grid"),
                                     ws.settings.default_view_mode == ViewMode::Grid,
                                     p,
                                     cx.listener(|this, _, _, cx| {
@@ -1501,7 +1508,7 @@ fn render_settings_card(
                                 ))
                                 .child(choice_pill(
                                     "dvm-compact",
-                                    "Compact",
+                                    i18n::tr("view.compact"),
                                     ws.settings.default_view_mode == ViewMode::Compact,
                                     p,
                                     cx.listener(|this, _, _, cx| {
@@ -1512,9 +1519,10 @@ fn render_settings_card(
                 ),
         );
 
+    let saved_folder_sort_count = ws.folder_sorts.len();
     let interface_section = v_flex()
         .gap_2()
-        .child(section_heading("INTERFACE & SIDEBAR", p))
+        .child(section_heading(i18n::tr("settings.cat_interface").to_uppercase(), p))
         .child(
             v_flex()
                 .rounded(px(RADIUS_ROW))
@@ -1646,16 +1654,16 @@ fn render_settings_card(
                         .border_b_1()
                         .border_color(solid(p.border_subtle))
                         .child(setting_label(
-                            "File List Scrollbar",
-                            "Show a draggable vertical scrollbar in folder views (Details, Grid, Compact, and Trash).",
+                            i18n::tr("settings.file_list_scrollbar"),
+                            i18n::tr("settings.file_list_scrollbar_desc"),
                             p,
                         ))
                         .child(choice_pill(
                             "ui-file-list-scrollbar",
                             if ws.settings.show_file_list_scrollbar {
-                                "Visible"
+                                i18n::tr("common.visible")
                             } else {
-                                "Hidden"
+                                i18n::tr("common.hidden")
                             },
                             ws.settings.show_file_list_scrollbar,
                             p,
@@ -1663,6 +1671,68 @@ fn render_settings_card(
                                 this.toggle_file_list_scrollbar(cx);
                             }),
                         )),
+                )
+                .child(
+                    v_flex()
+                        .p_3()
+                        .gap_2()
+                        .border_b_1()
+                        .border_color(solid(p.border_subtle))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(setting_label(
+                                    i18n::tr("settings.remember_folder_sort"),
+                                    i18n::tr("settings.remember_folder_sort_desc"),
+                                    p,
+                                ))
+                                .child(choice_pill(
+                                    "ui-remember-folder-sort",
+                                    if ws.settings.remember_folder_sort {
+                                        i18n::tr("common.enabled")
+                                    } else {
+                                        i18n::tr("common.disabled")
+                                    },
+                                    ws.settings.remember_folder_sort,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.toggle_remember_folder_sort(cx);
+                                    }),
+                                )),
+                        )
+                        .when(saved_folder_sort_count > 0, |el| {
+                            let count_label: SharedString = i18n::tr1(
+                                "settings.saved_folder_sorts_count",
+                                "count",
+                                saved_folder_sort_count,
+                            )
+                            .into();
+                            el.child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(solid(p.text_muted))
+                                            .child(count_label),
+                                    )
+                                    .child(
+                                        Button::new("ui-reset-all-folder-sorts")
+                                            .with_size(Size::XSmall)
+                                            .ghost()
+                                            .label(i18n::tr("settings.reset_saved_folder_sorts"))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.reset_all_folder_sorts(cx);
+                                            })),
+                                    ),
+                            )
+                        }),
                 )
                 .child(
                     v_flex()
@@ -2390,7 +2460,7 @@ fn render_settings_card(
 
     let updates_section = v_flex()
         .gap_2()
-        .child(section_heading("UPDATES & ABOUT", p))
+        .child(section_heading(i18n::tr("settings.cat_updates").to_uppercase(), p))
         .child(
             v_flex()
                 .rounded(px(RADIUS_ROW))
@@ -2476,7 +2546,11 @@ fn render_settings_card(
                                     Button::new("upd-check")
                                         .with_size(Size::XSmall)
                                         .disabled(update_busy)
-                                        .label("Check for Updates")
+                                        .label(if update_busy {
+                                            i18n::tr("settings.checking_updates")
+                                        } else {
+                                            i18n::tr("settings.check_updates_now")
+                                        })
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.check_for_updates(true, cx);
                                         })),
@@ -2522,6 +2596,7 @@ fn render_settings_card(
 
     let active_content = match active_category {
         SettingsCategory::Appearance => appearance_section.into_any_element(),
+        SettingsCategory::Language => render_language_section(ws, p, cx),
         SettingsCategory::Interface => interface_section.into_any_element(),
         SettingsCategory::Shortcuts => render_shortcuts_section(ws, p, cx),
         SettingsCategory::Search => search_section.into_any_element(),
@@ -2565,7 +2640,7 @@ fn render_settings_card(
                                 .text_sm()
                                 .font_semibold()
                                 .text_color(solid(p.text_primary))
-                                .child("Settings"),
+                                .child(i18n::tr("settings.title")),
                         ),
                 )
                 .child(
@@ -2693,6 +2768,247 @@ fn render_settings_card(
         )
 }
 
+fn render_language_section(
+    ws: &Workspace,
+    p: Palette,
+    cx: &mut Context<Workspace>,
+) -> gpui_kit::AnyElement {
+    let configured = ws.settings.language.trim();
+    let is_auto = configured.eq_ignore_ascii_case("auto");
+    let effective_code = i18n::resolve_effective_locale(configured);
+    let system_resolved = i18n::resolve_effective_locale("auto");
+    let system_resolved_name = i18n::language_info(system_resolved).native_name;
+
+    v_flex()
+        .w_full()
+        .gap_3()
+        .child(
+            v_flex()
+                .gap_1()
+                .child(section_heading(i18n::tr("settings.lang_title").to_uppercase(), p))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(solid(p.text_muted))
+                        .child(i18n::tr("settings.lang_subtitle")),
+                ),
+        )
+        .child(
+            v_flex()
+                .rounded(px(RADIUS_ROW))
+                .bg(solid(p.bg_base))
+                .border_1()
+                .border_color(solid(p.border_subtle))
+                .overflow_hidden()
+                .children(i18n::SUPPORTED_LANGUAGES.iter().enumerate().map(|(idx, lang)| {
+                    let selected = !is_auto && effective_code == lang.code;
+                    let is_default = lang.code == "en";
+                    let code_owned = lang.code.to_string();
+                    let code_badge: SharedString = lang.code.into();
+                    let sub_name: SharedString = if lang.native_name == lang.english_name {
+                        lang.code.into()
+                    } else {
+                        format!("{}  ·  {}", lang.english_name, lang.code).into()
+                    };
+
+                    h_flex()
+                        .id(("lang-option", idx))
+                        .w_full()
+                        .px_3()
+                        .py_2p5()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .cursor_pointer()
+                        .border_b_1()
+                        .border_color(solid(p.border_subtle))
+                        .bg(if selected {
+                            soft_tint(p.accent_primary, if p.is_dark { 0.14 } else { 0.10 })
+                        } else {
+                            gpui_kit::transparent_black()
+                        })
+                        .hover(move |s| {
+                            if selected {
+                                s
+                            } else {
+                                s.bg(solid(p.bg_hover))
+                            }
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_language(code_owned.clone(), cx);
+                        }))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(solid(p.text_primary))
+                                                .child(lang.native_name),
+                                        )
+                                        .when(is_default, |el| {
+                                            el.child(
+                                                div()
+                                                    .px_1p5()
+                                                    .py(px(1.))
+                                                    .rounded(px(4.))
+                                                    .bg(solid(p.bg_elevated))
+                                                    .border_1()
+                                                    .border_color(solid(p.border_subtle))
+                                                    .text_size(px(10.))
+                                                    .font_medium()
+                                                    .text_color(solid(p.text_secondary))
+                                                    .child(i18n::tr("settings.lang_default_badge")),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(solid(p.text_muted))
+                                        .child(sub_name),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_2()
+                                .when(selected, |el| {
+                                    el.child(
+                                        div()
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded(px(RADIUS_CONTROL))
+                                            .bg(soft_tint(p.accent_primary, 0.18))
+                                            .text_size(px(11.))
+                                            .font_medium()
+                                            .text_color(solid(p.accent_primary))
+                                            .child(i18n::tr("settings.lang_active_badge")),
+                                    )
+                                    .child(
+                                        Icon::new(LucideIcon::Check)
+                                            .xsmall()
+                                            .text_color(solid(p.accent_primary)),
+                                    )
+                                })
+                                .when(!selected, |el| {
+                                    el.child(
+                                        div()
+                                            .font_family("Consolas")
+                                            .text_size(px(11.))
+                                            .text_color(solid(p.text_muted))
+                                            .child(code_badge),
+                                    )
+                                }),
+                        )
+                }))
+                // Optional System Auto-Detect entry at bottom (opt-in; English remains default)
+                .child(
+                    h_flex()
+                        .id("lang-option-auto")
+                        .w_full()
+                        .px_3()
+                        .py_2p5()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .cursor_pointer()
+                        .bg(if is_auto {
+                            soft_tint(p.accent_primary, if p.is_dark { 0.14 } else { 0.10 })
+                        } else {
+                            gpui_kit::transparent_black()
+                        })
+                        .hover(move |s| {
+                            if is_auto {
+                                s
+                            } else {
+                                s.bg(solid(p.bg_hover))
+                            }
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.set_language("auto".to_string(), cx);
+                        }))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(solid(p.text_primary))
+                                        .child(i18n::tr("settings.lang_system_option")),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(solid(p.text_muted))
+                                        .child(i18n::tr1(
+                                            "settings.lang_system_desc",
+                                            "resolved",
+                                            system_resolved_name,
+                                        )),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_2()
+                                .when(is_auto, |el| {
+                                    el.child(
+                                        div()
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded(px(RADIUS_CONTROL))
+                                            .bg(soft_tint(p.accent_primary, 0.18))
+                                            .text_size(px(11.))
+                                            .font_medium()
+                                            .text_color(solid(p.accent_primary))
+                                            .child(i18n::tr("settings.lang_active_badge")),
+                                    )
+                                    .child(
+                                        Icon::new(LucideIcon::Check)
+                                            .xsmall()
+                                            .text_color(solid(p.accent_primary)),
+                                    )
+                                })
+                                .when(!is_auto, |el| {
+                                    el.child(
+                                        div()
+                                            .font_family("Consolas")
+                                            .text_size(px(11.))
+                                            .text_color(solid(p.text_muted))
+                                            .child("auto"),
+                                    )
+                                }),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .px_3()
+                .py_2()
+                .rounded(px(RADIUS_CONTROL))
+                .bg(solid(p.bg_base))
+                .border_1()
+                .border_color(solid(p.border_subtle))
+                .text_size(px(12.))
+                .text_color(solid(p.text_muted))
+                .child(i18n::tr("settings.lang_config_hint")),
+        )
+        .into_any_element()
+}
+
 fn render_shortcuts_section(
     ws: &Workspace,
     p: Palette,
@@ -2783,9 +3099,9 @@ fn render_shortcuts_section(
     };
 
     let customize_label: SharedString = if custom_count > 0 {
-        format!("Customize ({custom_count})").into()
+        format!("{} ({custom_count})", i18n::tr("settings.shortcuts_tab_customize")).into()
     } else {
-        "Customize".into()
+        i18n::tr("settings.shortcuts_tab_customize").into()
     };
 
     let mut root = v_flex()
@@ -2803,7 +3119,7 @@ fn render_shortcuts_section(
                         .flex_1()
                         .min_w_0()
                         .gap_0p5()
-                        .child(section_heading("Keyboard Shortcuts", p))
+                        .child(section_heading(i18n::tr("settings.cat_shortcuts").to_uppercase(), p))
                         .child(
                             div()
                                 .text_xs()
@@ -2822,7 +3138,7 @@ fn render_shortcuts_section(
                         .border_color(solid(p.border_subtle))
                         .child(tab_button(
                             "sc-tab-all",
-                            "All Shortcuts".into(),
+                            i18n::tr("settings.shortcuts_tab_all").into(),
                             LucideIcon::List,
                             ShortcutsSubTab::All,
                             active_tab == ShortcutsSubTab::All,
@@ -3493,20 +3809,24 @@ fn render_shortcut_badges(bindings: &[String], p: Palette) -> impl IntoElement {
         .into_any_element()
 }
 
-fn section_heading(text: &'static str, p: Palette) -> impl IntoElement {
+fn section_heading(text: impl Into<SharedString>, p: Palette) -> impl IntoElement {
     div()
         .text_size(px(13.))
         .font_semibold()
         .text_color(solid(p.text_muted))
-        .child(text)
+        .child(text.into())
 }
 
-fn setting_label(title: &'static str, subtitle: &'static str, p: Palette) -> impl IntoElement {
+fn setting_label(
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    p: Palette,
+) -> impl IntoElement {
     setting_label_shared(title, subtitle.into(), p)
 }
 
 fn setting_label_shared(
-    title: &'static str,
+    title: impl Into<SharedString>,
     subtitle: SharedString,
     p: Palette,
 ) -> impl IntoElement {
@@ -3519,7 +3839,7 @@ fn setting_label_shared(
                 .text_xs()
                 .font_semibold()
                 .text_color(solid(p.text_primary))
-                .child(title),
+                .child(title.into()),
         )
         .child(
             div()
@@ -3549,7 +3869,7 @@ fn drag_grip_handle(p: Palette) -> impl IntoElement {
 
 fn choice_pill(
     id: impl Into<gpui_kit::ElementId>,
-    label: &'static str,
+    label: impl Into<SharedString>,
     active: bool,
     p: Palette,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
@@ -3586,5 +3906,5 @@ fn choice_pill(
             }
         })
         .on_click(on_click)
-        .child(label)
+        .child(label.into())
 }

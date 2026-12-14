@@ -8,12 +8,13 @@ use gpui_kit::{
 };
 use texplorer_core::{
     CustomScript, FileEntry, GroupBy, KnownFolder, KnownFolderKind, Location, NetworkConnection,
-    NetworkProtocol, PaneSide, ShortcutAction, SidebarSection, VolumeInfo, smb_path_matches_share,
-    smb_share_root,
+    NetworkProtocol, PaneSide, ShortcutAction, SidebarSection, SortColumn, VolumeInfo,
+    smb_path_matches_share, smb_share_root,
 };
 use texplorer_disk::{DiskScanTarget, NodeId};
 use uuid::Uuid;
 
+use crate::i18n;
 use crate::theme::{RADIUS_CONTROL, RADIUS_ROW, soft_tint, solid};
 use crate::ui::modals::SettingsCategory;
 use crate::ui::motion::animate_context_menu;
@@ -97,6 +98,9 @@ enum MenuAction {
     CreateSymlinkHere(PaneSide, PathBuf),
     CreateHardlinkHere(PaneSide, PathBuf),
     SetGroupBy(PaneSide, GroupBy),
+    ToggleSortColumn(PaneSide, SortColumn),
+    ToggleSortFoldersFirst(PaneSide),
+    ResetFolderSort(PaneSide),
     RenameEntry(PaneSide, PathBuf, String),
     BulkRename(PaneSide),
     CompressToZip(PaneSide),
@@ -332,9 +336,9 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
             rows.push(MenuRow::Item {
                 id: "ctx-open",
                 label: if is_archive_file {
-                    "Browse Archive".into()
+                    i18n::tr("ctx.browse_archive").into()
                 } else {
-                    "Open".into()
+                    i18n::tr("ctx.open").into()
                 },
                 shortcut: Some("Enter".into()),
                 icon: MenuIcon::Lucide(if is_archive_file {
@@ -352,7 +356,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
             {
                 rows.push(MenuRow::Item {
                     id: "ctx-open-with",
-                    label: "Open With...".into(),
+                    label: i18n::tr("ctx.open_with").into(),
                     shortcut: None,
                     icon: MenuIcon::Lucide(LucideIcon::LayoutGrid),
                     danger: false,
@@ -361,7 +365,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
             }
             rows.push(MenuRow::Item {
                 id: "ctx-quicklook",
-                label: "QuickLook Preview".into(),
+                label: i18n::tr("ctx.quicklook").into(),
                 shortcut: sc(ws, ShortcutAction::ToggleQuickLook),
                 icon: MenuIcon::Lucide(LucideIcon::Eye),
                 danger: false,
@@ -379,7 +383,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 if ws.settings.show_tabs {
                     rows.push(MenuRow::Item {
                         id: "ctx-open-tab",
-                        label: "Open in New Tab".into(),
+                        label: i18n::tr("ctx.open_new_tab").into(),
                         shortcut: None,
                         icon: MenuIcon::Lucide(LucideIcon::Plus),
                         danger: false,
@@ -388,7 +392,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 }
                 rows.push(MenuRow::Item {
                     id: "ctx-open-split",
-                    label: "Open in Split Pane".into(),
+                    label: i18n::tr("ctx.open_split_pane").into(),
                     shortcut: None,
                     icon: MenuIcon::Lucide(LucideIcon::Columns2),
                     danger: false,
@@ -417,7 +421,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 rows.push(MenuRow::Separator);
                 rows.push(MenuRow::Item {
                     id: "ctx-cut",
-                    label: "Cut".into(),
+                    label: i18n::tr("ctx.cut").into(),
                     shortcut: sc(ws, ShortcutAction::CutSelected),
                     icon: MenuIcon::Lucide(LucideIcon::Scissors),
                     danger: false,
@@ -425,7 +429,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 });
                 rows.push(MenuRow::Item {
                     id: "ctx-copy",
-                    label: "Copy".into(),
+                    label: i18n::tr("ctx.copy").into(),
                     shortcut: sc(ws, ShortcutAction::CopySelected),
                     icon: MenuIcon::Lucide(LucideIcon::Copy),
                     danger: false,
@@ -434,7 +438,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 if ws.active_tab().is_some_and(|t| t.model.split_enabled) {
                     rows.push(MenuRow::Item {
                         id: "ctx-copy-opposite",
-                        label: "Copy to Opposite Pane".into(),
+                        label: i18n::tr("ctx.copy_to_opposite").into(),
                         shortcut: sc(ws, ShortcutAction::CopyToOppositePane),
                         icon: MenuIcon::Lucide(LucideIcon::Copy),
                         danger: false,
@@ -442,7 +446,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                     });
                     rows.push(MenuRow::Item {
                         id: "ctx-move-opposite",
-                        label: "Move to Opposite Pane".into(),
+                        label: i18n::tr("ctx.move_to_opposite").into(),
                         shortcut: sc(ws, ShortcutAction::MoveToOppositePane),
                         icon: MenuIcon::Lucide(LucideIcon::ArrowLeftRight),
                         danger: false,
@@ -461,7 +465,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 }
                 rows.push(MenuRow::Item {
                     id: "ctx-rename",
-                    label: "Rename".into(),
+                    label: i18n::tr("ctx.rename").into(),
                     shortcut: sc(ws, ShortcutAction::RenameSelected),
                     icon: MenuIcon::Lucide(LucideIcon::Pencil),
                     danger: false,
@@ -469,7 +473,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 });
                 rows.push(MenuRow::Item {
                     id: "ctx-bulk-rename",
-                    label: "Bulk Rename...".into(),
+                    label: i18n::tr("ctx.bulk_rename").into(),
                     shortcut: sc(ws, ShortcutAction::OpenBulkRename),
                     icon: MenuIcon::Lucide(LucideIcon::Pencil),
                     danger: false,
@@ -572,7 +576,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 rows.push(MenuRow::Separator);
                 rows.push(MenuRow::Item {
                     id: "ctx-terminal",
-                    label: "Open Terminal Here".into(),
+                    label: i18n::tr("ctx.open_terminal").into(),
                     shortcut: None,
                     icon: MenuIcon::Lucide(LucideIcon::Terminal),
                     danger: false,
@@ -580,7 +584,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 });
                 rows.push(MenuRow::Item {
                     id: "ctx-editor",
-                    label: "Open in Editor".into(),
+                    label: i18n::tr("ctx.open_editor").into(),
                     shortcut: sc(ws, ShortcutAction::OpenInEditor),
                     icon: MenuIcon::Lucide(LucideIcon::Code),
                     danger: false,
@@ -815,7 +819,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
             let mut rows = vec![
                 MenuRow::Item {
                     id: "ctx-rem-bg-mkdir",
-                    label: "New Remote Folder".into(),
+                    label: i18n::tr("ctx.new_remote_folder").into(),
                     shortcut: sc(ws, ShortcutAction::CreateNewFolder),
                     icon: MenuIcon::Lucide(LucideIcon::FolderPlus),
                     danger: false,
@@ -823,7 +827,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 },
                 MenuRow::Item {
                     id: "ctx-rem-bg-refresh",
-                    label: "Refresh".into(),
+                    label: i18n::tr("common.refresh").into(),
                     shortcut: sc(ws, ShortcutAction::RefreshPane),
                     icon: MenuIcon::Lucide(LucideIcon::RefreshCw),
                     danger: false,
@@ -831,13 +835,14 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 },
                 MenuRow::Item {
                     id: "ctx-rem-bg-copy",
-                    label: "Copy Remote Path".into(),
+                    label: i18n::tr("ctx.copy_remote_path").into(),
                     shortcut: None,
                     icon: MenuIcon::Lucide(LucideIcon::Copy),
                     danger: false,
                     action: MenuAction::CopyPath(remote_path.clone()),
                 },
             ];
+            push_sort_rows(ws, *side, &mut rows);
             if let Some(conn) = ws.settings.network_connection(*connection_id).cloned() {
                 rows.push(MenuRow::Separator);
                 if conn.protocol == NetworkProtocol::Sftp {
@@ -865,7 +870,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
             let mut rows = vec![
                 MenuRow::Item {
                     id: "ctx-bg-paste",
-                    label: "Paste".into(),
+                    label: i18n::tr("ctx.paste").into(),
                     shortcut: sc(ws, ShortcutAction::PasteItems),
                     icon: MenuIcon::Lucide(LucideIcon::Clipboard),
                     danger: false,
@@ -873,7 +878,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 },
                 MenuRow::Item {
                     id: "ctx-bg-paste-symlink",
-                    label: "Paste as Symlink".into(),
+                    label: i18n::tr("ctx.paste_symlink").into(),
                     shortcut: None,
                     icon: MenuIcon::Lucide(LucideIcon::Link),
                     danger: false,
@@ -881,12 +886,15 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 },
                 MenuRow::Item {
                     id: "ctx-bg-paste-hardlink",
-                    label: "Paste as Hardlink".into(),
+                    label: i18n::tr("ctx.paste_hardlink").into(),
                     shortcut: None,
                     icon: MenuIcon::Lucide(LucideIcon::Link),
                     danger: false,
                     action: MenuAction::PasteAsHardlink(*side, directory.clone()),
                 },
+            ];
+            push_sort_rows(ws, *side, &mut rows);
+            rows.extend([
                 MenuRow::Separator,
                 MenuRow::Item {
                     id: "ctx-bg-group-cycle",
@@ -895,9 +903,9 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                         .map(|t| t.model.pane(*side).group_by)
                         .unwrap_or(GroupBy::None)
                     {
-                        GroupBy::None => "Group By: Type",
-                        GroupBy::Type => "Group By: Date Modified",
-                        GroupBy::DateModified => "Group By: None",
+                        GroupBy::None => i18n::tr("ctx.group_by_type"),
+                        GroupBy::Type => i18n::tr("ctx.group_by_date"),
+                        GroupBy::DateModified => i18n::tr("ctx.group_by_none"),
                     }
                     .into(),
                     shortcut: None,
@@ -919,7 +927,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 MenuRow::Separator,
                 MenuRow::Item {
                     id: "ctx-bg-new-folder",
-                    label: "New Folder".into(),
+                    label: i18n::tr("ctx.new_folder").into(),
                     shortcut: sc(ws, ShortcutAction::CreateNewFolder),
                     icon: MenuIcon::Lucide(LucideIcon::FolderPlus),
                     danger: false,
@@ -927,7 +935,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 },
                 MenuRow::Item {
                     id: "ctx-bg-new-file",
-                    label: "New File".into(),
+                    label: i18n::tr("ctx.new_file").into(),
                     shortcut: None,
                     icon: MenuIcon::Lucide(LucideIcon::FilePlus),
                     danger: false,
@@ -936,7 +944,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 MenuRow::Separator,
                 MenuRow::Item {
                     id: "ctx-bg-refresh",
-                    label: "Refresh".into(),
+                    label: i18n::tr("common.refresh").into(),
                     shortcut: sc(ws, ShortcutAction::RefreshPane),
                     icon: MenuIcon::Lucide(LucideIcon::RefreshCw),
                     danger: false,
@@ -944,7 +952,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 },
                 MenuRow::Item {
                     id: "ctx-bg-copy-path",
-                    label: "Copy Folder Path".into(),
+                    label: i18n::tr("ctx.copy_folder_path").into(),
                     shortcut: None,
                     icon: MenuIcon::Lucide(LucideIcon::Copy),
                     danger: false,
@@ -952,7 +960,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 },
                 MenuRow::Item {
                     id: "ctx-bg-terminal",
-                    label: "Open Terminal Here".into(),
+                    label: i18n::tr("ctx.open_terminal").into(),
                     shortcut: None,
                     icon: MenuIcon::Lucide(LucideIcon::Terminal),
                     danger: false,
@@ -960,7 +968,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 },
                 MenuRow::Item {
                     id: "ctx-bg-analyze",
-                    label: "Analyze Folder Space".into(),
+                    label: i18n::tr("ctx.analyze_disk_space").into(),
                     shortcut: None,
                     icon: MenuIcon::Lucide(LucideIcon::HardDrive),
                     danger: false,
@@ -970,13 +978,13 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 },
                 MenuRow::Item {
                     id: "ctx-bg-pin",
-                    label: "Pin Current Folder".into(),
+                    label: i18n::tr("ctx.pin_quick_access").into(),
                     shortcut: None,
                     icon: MenuIcon::Lucide(LucideIcon::Pin),
                     danger: false,
                     action: MenuAction::PinFolder(directory.clone()),
                 },
-            ];
+            ]);
             let bg_scripts: Vec<CustomScript> = ws
                 .all_custom_scripts()
                 .into_iter()
@@ -1663,6 +1671,9 @@ fn execute_action(
             ws.create_link_beside(side, target, true, window, cx);
         }
         MenuAction::SetGroupBy(side, group_by) => ws.set_pane_group_by(side, group_by, cx),
+        MenuAction::ToggleSortColumn(side, column) => ws.toggle_sort_column(side, column, cx),
+        MenuAction::ToggleSortFoldersFirst(side) => ws.toggle_sort_folders_first(side, cx),
+        MenuAction::ResetFolderSort(side) => ws.reset_current_folder_sort(side, cx),
         MenuAction::RenameEntry(side, path, current) => {
             ws.open_rename_prompt(side, path, current, window, cx);
         }
@@ -1769,5 +1780,68 @@ fn execute_action(
         MenuAction::RemoteDeleteEntry(side, conn_id, remote_path, is_dir) => {
             ws.delete_remote_entry(side, conn_id, remote_path, is_dir, cx);
         }
+    }
+}
+
+fn push_sort_rows(ws: &Workspace, side: PaneSide, rows: &mut Vec<MenuRow>) {
+    let sort = ws
+        .active_tab()
+        .map(|t| t.model.pane(side).sort)
+        .unwrap_or_default();
+    let dir_indicator = |col: SortColumn| -> Option<SharedString> {
+        if sort.column == col {
+            Some(if sort.descending { "↓" } else { "↑" }.into())
+        } else {
+            None
+        }
+    };
+    rows.push(MenuRow::Separator);
+    for (id, key, col) in [
+        ("ctx-sort-name", "sort.sort_by_name", SortColumn::Name),
+        ("ctx-sort-modified", "sort.sort_by_modified", SortColumn::Modified),
+        ("ctx-sort-type", "sort.sort_by_type", SortColumn::Type),
+        ("ctx-sort-size", "sort.sort_by_size", SortColumn::Size),
+    ] {
+        rows.push(MenuRow::Item {
+            id,
+            label: i18n::tr(key).into(),
+            shortcut: dir_indicator(col),
+            icon: MenuIcon::Lucide(if sort.column == col {
+                LucideIcon::Check
+            } else {
+                LucideIcon::List
+            }),
+            danger: false,
+            action: MenuAction::ToggleSortColumn(side, col),
+        });
+    }
+    rows.push(MenuRow::Item {
+        id: "ctx-sort-folders-first",
+        label: i18n::tr("sort.folders_first").into(),
+        shortcut: Some(
+            if sort.folders_first {
+                i18n::tr("common.on")
+            } else {
+                i18n::tr("common.off")
+            }
+            .into(),
+        ),
+        icon: MenuIcon::Lucide(if sort.folders_first {
+            LucideIcon::Check
+        } else {
+            LucideIcon::Folder
+        }),
+        danger: false,
+        action: MenuAction::ToggleSortFoldersFirst(side),
+    });
+    if ws.current_folder_has_custom_sort(side) {
+        rows.push(MenuRow::Item {
+            id: "ctx-sort-reset-folder",
+            label: i18n::tr("sort.reset_folder_sort").into(),
+            shortcut: None,
+            icon: MenuIcon::Lucide(LucideIcon::RefreshCw),
+            danger: false,
+            action: MenuAction::ResetFolderSort(side),
+        });
     }
 }

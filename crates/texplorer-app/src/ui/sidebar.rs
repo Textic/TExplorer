@@ -15,6 +15,7 @@ use texplorer_core::{
     smb_path_matches_share,
 };
 
+use crate::i18n;
 use crate::theme::{
     Palette, RADIUS_CONTROL, RADIUS_ROW, drive_kind_icon, known_folder_icon, soft_tint, solid,
     usage_bar_color,
@@ -240,7 +241,7 @@ pub fn render_sidebar(
                                         .text_xs()
                                         .font_semibold()
                                         .text_color(solid(p.text_primary))
-                                        .child("Home"),
+                                        .child(i18n::tr("nav.home")),
                                 ),
                         )
                         .children(ordered_sections),
@@ -285,7 +286,7 @@ fn render_quick_access_section(
                             let path_mid = folder.path.clone();
                             let folder_ctx = folder.clone();
                             let icon = known_folder_icon(*kind);
-                            let label: SharedString = folder.name.clone().into();
+                            let label: SharedString = i18n::known_folder_label(*kind).into();
                             let item_over = item.clone();
                             let item_drop = item.clone();
                             let drag_payload = DraggedQuickAccessItem {
@@ -558,11 +559,7 @@ fn render_quick_access_section(
                         }
                         QuickAccessItem::Trash => {
                             let active = *current_loc == Location::Trash;
-                            let label: SharedString = if cfg!(target_os = "windows") {
-                                "Recycle Bin".into()
-                            } else {
-                                "Trash".into()
-                            };
+                            let label: SharedString = i18n::trash_label().into();
                             let item_over = QuickAccessItem::Trash;
                             let item_drop = QuickAccessItem::Trash;
                             let drag_payload = DraggedQuickAccessItem {
@@ -1053,7 +1050,7 @@ fn render_network_section(
                                 .truncate()
                                 .text_xs()
                                 .text_color(solid(p.text_muted))
-                                .child("Connect server / share..."),
+                                .child(i18n::tr("nav.connect_server")),
                         ),
                 )
             })
@@ -1098,7 +1095,7 @@ fn render_network_section(
                                 } else {
                                     solid(p.text_secondary)
                                 })
-                                .child("P2P Transfer"),
+                                .child(i18n::tr("nav.p2p_nearby")),
                         )
                         .when(p2p_active, |row| {
                             row.child(
@@ -1483,7 +1480,7 @@ fn collapsible_section_header(
                         .truncate()
                         .text_size(px(12.))
                         .font_semibold()
-                        .child(section.header_label()),
+                        .child(i18n::sidebar_section_header(section)),
                 ),
         )
         .when_some(trailing, |el, action| el.child(action))

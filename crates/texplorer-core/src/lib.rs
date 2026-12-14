@@ -2,6 +2,7 @@
 
 pub mod config_toml;
 pub mod entry;
+pub mod folder_sort;
 pub mod location;
 pub mod network;
 pub mod session;
@@ -19,6 +20,7 @@ pub use entry::{
     DriveKind, EntryFlags, FileEntry, FileKind, KnownFolder, KnownFolderKind, SortColumn, SortSpec,
     ViewMode, VolumeInfo, classify_extension, sort_entries,
 };
+pub use folder_sort::{FolderSortEntry, FolderSortStore, location_sort_key};
 pub use location::{BreadcrumbSegment, Location, SearchScope};
 pub use network::{
     NetworkConnection, NetworkProtocol, ParsedNetworkUri, SshAuthMode, join_remote_path,
