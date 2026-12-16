@@ -17,6 +17,7 @@ use texplorer_core::{AnimationMode, NetworkProtocol, SshAuthMode};
 use texplorer_net::{IncomingP2pOffer, P2pDirection, P2pTicket, decode_ticket};
 use uuid::Uuid;
 
+use crate::i18n;
 use crate::theme::{
     Palette, RADIUS_CONTROL, RADIUS_ROW, format_size, full_hit_input, soft_tint, solid,
 };
@@ -27,6 +28,7 @@ use crate::ui::workspace::Workspace;
 #[derive(Clone)]
 pub struct NetworkConnectModalState {
     pub editing_id: Option<Uuid>,
+    pub is_clone: bool,
     pub protocol: NetworkProtocol,
     pub auth_mode: SshAuthMode,
     pub sftp_sudo: bool,
@@ -83,10 +85,12 @@ pub fn render_network_connect_modal(
     p: Palette,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
-    let title = if form.editing_id.is_some() {
-        "Edit Network Connection"
+    let title: SharedString = if form.editing_id.is_some() {
+        i18n::tr("modal.network_edit_title").into()
+    } else if form.is_clone {
+        i18n::tr("modal.network_clone_title").into()
     } else {
-        "Connect to Server / Shared Folder"
+        i18n::tr("modal.network_title").into()
     };
     let is_smb = form.protocol == NetworkProtocol::Smb;
     let is_sftp = form.protocol == NetworkProtocol::Sftp;
