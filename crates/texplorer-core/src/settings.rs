@@ -1334,6 +1334,40 @@ impl AppSettings {
         self.network_connections.len() != before
     }
 
+    /// Reorders a saved network connection (`from_id`) to the position of `to_id`.
+    pub fn reorder_network_connection(&mut self, from_id: Uuid, to_id: Uuid) -> bool {
+        if from_id == to_id {
+            return false;
+        }
+        let Some(from_idx) = self.network_connections.iter().position(|c| c.id == from_id) else {
+            return false;
+        };
+        let Some(to_idx) = self.network_connections.iter().position(|c| c.id == to_id) else {
+            return false;
+        };
+        if from_idx == to_idx {
+            return false;
+        }
+        let item = self.network_connections.remove(from_idx);
+        self.network_connections.insert(to_idx, item);
+        true
+    }
+
+    /// Moves a saved network connection up (`delta < 0`) or down (`delta > 0`) by `delta` slots.
+    pub fn move_network_connection(&mut self, id: Uuid, delta: isize) -> bool {
+        let Some(idx) = self.network_connections.iter().position(|c| c.id == id) else {
+            return false;
+        };
+        let target = idx as isize + delta;
+        if target < 0 || target as usize >= self.network_connections.len() || target as usize == idx
+        {
+            return false;
+        }
+        let item = self.network_connections.remove(idx);
+        self.network_connections.insert(target as usize, item);
+        true
+    }
+
     /// Looks up a saved network connection profile by `id`.
     pub fn network_connection(&self, id: Uuid) -> Option<&NetworkConnection> {
         self.network_connections.iter().find(|c| c.id == id)
@@ -1684,5 +1718,56 @@ mod tests {
         assert!(s.reorder_pinned_folder(&c, &a));
         assert_eq!(s.pinned_folders, vec![c.clone(), a.clone(), b.clone()]);
         assert!(!s.reorder_pinned_folder(&a, &a));
+    }
+
+    #[test]
+    fn reorders_and_moves_network_connections() {
+        use crate::network::NetworkProtocol;
+
+        let mut s = AppSettings::default();
+        let smb1 = NetworkConnection {
+            name: "NAS Media".into(),
+            host: r"\\192.168.1.10\media".into(),
+            ..Default::default()
+        };
+        let smb2 = NetworkConnection {
+            name: "NAS Backups".into(),
+            host: r"\\192.168.1.11\backups".into(),
+            ..Default::default()
+        };
+        let sftp = NetworkConnection {
+            name: "Prod VPS".into(),
+            protocol: NetworkProtocol::Sftp,
+            host: "10.0.0.5".into(),
+            username: "root".into(),
+            ..Default::default()
+        };
+        let (id1, id2, id3) = (smb1.id, smb2.id, sftp.id);
+        s.upsert_network_connection(smb1);
+        s.upsert_network_connection(smb2);
+        s.upsert_network_connection(sftp);
+
+        // Drag last item to first position
+        assert!(s.reorder_network_connection(id3, id1));
+        assert_eq!(
+            s.network_connections.iter().map(|c| c.id).collect::<Vec<_>>(),
+            vec![id3, id1, id2]
+        );
+        // Same-id drag is a no-op
+        assert!(!s.reorder_network_connection(id1, id1));
+
+        // Move up / down step controls
+        assert!(s.move_network_connection(id2, -1));
+        assert_eq!(
+            s.network_connections.iter().map(|c| c.id).collect::<Vec<_>>(),
+            vec![id3, id2, id1]
+        );
+        assert!(!s.move_network_connection(id3, -1));
+        assert!(!s.move_network_connection(id1, 1));
+        assert!(s.move_network_connection(id3, 1));
+        assert_eq!(
+            s.network_connections.iter().map(|c| c.id).collect::<Vec<_>>(),
+            vec![id2, id3, id1]
+        );
     }
 }

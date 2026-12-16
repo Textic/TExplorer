@@ -8525,11 +8525,32 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_network_connect_modal_inner(editing, None, prefill, window, cx);
+    }
+
+    pub fn clone_network_connect_modal(
+        &mut self,
+        source: NetworkConnection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_network_connect_modal_inner(None, Some(source), None, window, cx);
+    }
+
+    fn open_network_connect_modal_inner(
+        &mut self,
+        editing: Option<NetworkConnection>,
+        cloning: Option<NetworkConnection>,
+        prefill: Option<ParsedNetworkUri>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.context_menu = None;
         self.quicklook_open = false;
         self.stop_video_playback();
         self.modal_subs.clear();
 
+        let is_clone = cloning.is_some();
         let (
             editing_id,
             protocol,
@@ -8545,7 +8566,10 @@ impl Workspace {
             init_key,
             init_pass,
             init_sudo_pass,
-        ) = if let Some(conn) = editing {
+        ) = if let Some((conn, keep_id)) = editing
+            .map(|c| (c, true))
+            .or_else(|| cloning.map(|c| (c, false)))
+        {
             let stored_pass = self
                 .session_passwords
                 .get(&conn.id)
@@ -8574,14 +8598,24 @@ impl Workspace {
                     detect_default_ssh_key(Some(&conn.host)).map(|p| p.display().to_string())
                 })
                 .unwrap_or_default();
+            let initial_name = if keep_id {
+                conn.name
+            } else {
+                let base = conn.name.trim();
+                if base.is_empty() {
+                    String::new()
+                } else {
+                    i18n::tr1("modal.network_clone_name_fmt", "name", base)
+                }
+            };
             (
-                Some(conn.id),
+                keep_id.then_some(conn.id),
                 conn.protocol,
                 conn.auth_mode,
                 conn.sftp_sudo,
                 conn.auto_connect,
                 conn.save_password,
-                conn.name,
+                initial_name,
                 conn.host,
                 conn.port.to_string(),
                 conn.remote_path,
@@ -8674,6 +8708,7 @@ impl Workspace {
 
         self.active_modal = Some(ActiveModal::NetworkConnect(NetworkConnectModalState {
             editing_id,
+            is_clone,
             protocol,
             auth_mode,
             sftp_sudo,
@@ -9422,6 +9457,50 @@ impl Workspace {
                 refresh_side: None,
             });
         });
+        cx.notify();
+    }
+
+    pub fn reorder_network_connection(
+        &mut self,
+        from_id: Uuid,
+        to_id: Uuid,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.reorder_network_connection(from_id, to_id) {
+            let _ = self.settings.save();
+            cx.notify();
+        }
+    }
+
+    pub fn move_network_connection(&mut self, id: Uuid, delta: isize, cx: &mut Context<Self>) {
+        if self.settings.move_network_connection(id, delta) {
+            let _ = self.settings.save();
+            cx.notify();
+        }
+    }
+
+    pub fn prompt_remove_network_connection(
+        &mut self,
+        conn: NetworkConnection,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu = None;
+        self.quicklook_open = false;
+        self.stop_video_playback();
+        self.active_modal = Some(ActiveModal::ConfirmRemoveNetwork {
+            id: conn.id,
+            name: conn.display_name(),
+            host: conn.host,
+            protocol_badge: conn.protocol.short_badge(),
+        });
+        cx.notify();
+    }
+
+    pub fn confirm_remove_network_connection(&mut self, cx: &mut Context<Self>) {
+        let Some(ActiveModal::ConfirmRemoveNetwork { id, .. }) = self.active_modal.take() else {
+            return;
+        };
+        self.remove_network_connection(id, cx);
         cx.notify();
     }
 

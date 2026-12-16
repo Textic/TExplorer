@@ -143,9 +143,11 @@ enum MenuAction {
     OpenNetworkConnSplit(Box<NetworkConnection>),
     OpenSshTerminal(Box<NetworkConnection>),
     EditNetworkConn(Box<NetworkConnection>),
+    CloneNetworkConn(Box<NetworkConnection>),
+    MoveNetworkConn(Uuid, isize),
     DisconnectNetworkConn(Box<NetworkConnection>),
     DisconnectSmbUnc(String),
-    RemoveNetworkConn(Uuid),
+    RemoveNetworkConn(Box<NetworkConnection>),
     DownloadRemoteEntry(PaneSide, Uuid, String, String),
     RemoteNewFolder(PaneSide, Uuid, String),
     RemoteRenameEntry(PaneSide, Uuid, String, String),
@@ -1355,16 +1357,16 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
         }
         ContextMenuTarget::NetworkConnection(conn) => {
             let connected = ws.is_network_connected(conn.id);
-            let open_label = if connected {
-                "Open"
+            let open_label: SharedString = if connected {
+                i18n::tr("ctx.open").into()
             } else if !conn.auto_connect {
-                "Connect..."
+                i18n::tr("ctx.connect").into()
             } else {
-                "Connect & Open"
+                i18n::tr("ctx.connect_open").into()
             };
             let mut rows = vec![MenuRow::Item {
                 id: "ctx-net-open",
-                label: open_label.into(),
+                label: open_label,
                 shortcut: None,
                 icon: MenuIcon::Lucide(LucideIcon::FolderOpen),
                 danger: false,
@@ -1373,7 +1375,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
             if ws.settings.show_tabs {
                 rows.push(MenuRow::Item {
                     id: "ctx-net-tab",
-                    label: "Open in New Tab".into(),
+                    label: i18n::tr("ctx.open_new_tab").into(),
                     shortcut: None,
                     icon: MenuIcon::Lucide(LucideIcon::Plus),
                     danger: false,
@@ -1382,7 +1384,7 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
             }
             rows.push(MenuRow::Item {
                 id: "ctx-net-split",
-                label: "Open in Split Pane".into(),
+                label: i18n::tr("ctx.open_split_pane").into(),
                 shortcut: None,
                 icon: MenuIcon::Lucide(LucideIcon::Columns2),
                 danger: false,
@@ -1392,26 +1394,63 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                 rows.push(MenuRow::Separator);
                 rows.push(MenuRow::Item {
                     id: "ctx-net-ssh-term",
-                    label: "Open SSH Terminal".into(),
+                    label: i18n::tr("ctx.open_ssh_terminal").into(),
                     shortcut: None,
                     icon: MenuIcon::Lucide(LucideIcon::Terminal),
                     danger: false,
                     action: MenuAction::OpenSshTerminal(Box::new(conn.clone())),
                 });
             }
+            if let Some(pos) = ws
+                .settings
+                .network_connections
+                .iter()
+                .position(|c| c.id == conn.id)
+                && ws.settings.network_connections.len() > 1
+            {
+                rows.push(MenuRow::Separator);
+                if pos > 0 {
+                    rows.push(MenuRow::Item {
+                        id: "ctx-net-move-up",
+                        label: i18n::tr("ctx.move_up").into(),
+                        shortcut: None,
+                        icon: MenuIcon::Lucide(LucideIcon::ChevronUp),
+                        danger: false,
+                        action: MenuAction::MoveNetworkConn(conn.id, -1),
+                    });
+                }
+                if pos + 1 < ws.settings.network_connections.len() {
+                    rows.push(MenuRow::Item {
+                        id: "ctx-net-move-down",
+                        label: i18n::tr("ctx.move_down").into(),
+                        shortcut: None,
+                        icon: MenuIcon::Lucide(LucideIcon::ChevronDown),
+                        danger: false,
+                        action: MenuAction::MoveNetworkConn(conn.id, 1),
+                    });
+                }
+            }
             rows.push(MenuRow::Separator);
             rows.push(MenuRow::Item {
                 id: "ctx-net-edit",
-                label: "Edit Connection...".into(),
+                label: i18n::tr("ctx.edit_connection").into(),
                 shortcut: None,
                 icon: MenuIcon::Lucide(LucideIcon::Pencil),
                 danger: false,
                 action: MenuAction::EditNetworkConn(Box::new(conn.clone())),
             });
+            rows.push(MenuRow::Item {
+                id: "ctx-net-clone",
+                label: i18n::tr("ctx.clone_connection").into(),
+                shortcut: None,
+                icon: MenuIcon::Lucide(LucideIcon::Copy),
+                danger: false,
+                action: MenuAction::CloneNetworkConn(Box::new(conn.clone())),
+            });
             if connected {
                 rows.push(MenuRow::Item {
                     id: "ctx-net-disconnect",
-                    label: "Disconnect".into(),
+                    label: i18n::tr("ctx.disconnect").into(),
                     shortcut: None,
                     icon: MenuIcon::Lucide(LucideIcon::Unplug),
                     danger: false,
@@ -1420,16 +1459,16 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
             }
             rows.push(MenuRow::Item {
                 id: "ctx-net-remove",
-                label: "Remove from Network".into(),
+                label: i18n::tr("ctx.remove_connection").into(),
                 shortcut: None,
                 icon: MenuIcon::Kit(IconName::Delete),
                 danger: true,
-                action: MenuAction::RemoveNetworkConn(conn.id),
+                action: MenuAction::RemoveNetworkConn(Box::new(conn.clone())),
             });
             rows.push(MenuRow::Separator);
             rows.push(MenuRow::Item {
                 id: "ctx-net-customize",
-                label: "Customize Sidebar...".into(),
+                label: i18n::tr("ctx.customize_sidebar").into(),
                 shortcut: None,
                 icon: MenuIcon::Lucide(LucideIcon::Settings),
                 danger: false,
@@ -1759,14 +1798,20 @@ fn execute_action(
         MenuAction::EditNetworkConn(conn) => {
             ws.open_network_connect_modal(Some(*conn), None, window, cx);
         }
+        MenuAction::CloneNetworkConn(conn) => {
+            ws.clone_network_connect_modal(*conn, window, cx);
+        }
+        MenuAction::MoveNetworkConn(id, delta) => {
+            ws.move_network_connection(id, delta, cx);
+        }
         MenuAction::DisconnectNetworkConn(conn) => {
             ws.disconnect_network_connection(*conn, window, cx);
         }
         MenuAction::DisconnectSmbUnc(unc) => {
             ws.disconnect_smb_unc(unc, window, cx);
         }
-        MenuAction::RemoveNetworkConn(id) => {
-            ws.remove_network_connection(id, cx);
+        MenuAction::RemoveNetworkConn(conn) => {
+            ws.prompt_remove_network_connection(*conn, cx);
         }
         MenuAction::DownloadRemoteEntry(side, conn_id, remote_path, name) => {
             ws.download_remote_file_to_local(side, conn_id, remote_path, name, window, cx);

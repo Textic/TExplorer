@@ -14,6 +14,7 @@ use texplorer_core::{
     AnimationMode, Location, NetworkConnection, NetworkProtocol, QuickAccessItem, SidebarSection,
     smb_path_matches_share,
 };
+use uuid::Uuid;
 
 use crate::i18n;
 use crate::theme::{
@@ -38,6 +39,13 @@ pub struct DraggedSidebarSection {
 #[derive(Clone)]
 pub struct DraggedQuickAccessItem {
     pub item: QuickAccessItem,
+    pub label: SharedString,
+}
+
+/// Drag payload for reordering saved Network connections (SMB / SFTP / FTP / FTPS / WebDAV) in the sidebar.
+#[derive(Clone)]
+pub struct DraggedNetworkConnection {
+    pub id: Uuid,
     pub label: SharedString,
 }
 
@@ -1205,9 +1213,14 @@ fn render_network_connection_row(
     let label: SharedString = conn.display_name().into();
     let badge = conn.protocol.short_badge();
     let is_sudo_sftp = conn.protocol == NetworkProtocol::Sftp && conn.sftp_sudo;
+    let conn_id = conn.id;
     let conn_open = conn.clone();
     let conn_mid = conn.clone();
     let conn_ctx = conn.clone();
+    let drag_payload = DraggedNetworkConnection {
+        id: conn_id,
+        label: label.clone(),
+    };
 
     h_flex()
         .id(("sb-net-conn", idx))
@@ -1224,12 +1237,32 @@ fn render_network_connection_row(
             gpui_kit::transparent_black()
         })
         .hover(move |s| s.bg(p.hover_bg()))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                this.open_network_connection(conn_open.clone(), false, window, cx);
-            }),
-        )
+        .on_drag(drag_payload, move |drag, cursor_offset, _, cx| {
+            cx.new(|_| SidebarDragGhost {
+                label: drag.label.clone(),
+                palette: p,
+                cursor_offset,
+            })
+        })
+        .drag_over::<DraggedNetworkConnection>(move |style, drag, _, _| {
+            if drag.id != conn_id {
+                style
+                    .bg(soft_tint(p.accent_primary, 0.16))
+                    .border_1()
+                    .border_color(solid(p.accent_primary))
+            } else {
+                style
+            }
+        })
+        .on_drop(cx.listener(
+            move |this, drag: &DraggedNetworkConnection, _window, cx| {
+                cx.stop_propagation();
+                this.reorder_network_connection(drag.id, conn_id, cx);
+            },
+        ))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.open_network_connection(conn_open.clone(), false, window, cx);
+        }))
         .on_mouse_down(
             MouseButton::Middle,
             cx.listener(move |this, _: &MouseDownEvent, window, cx| {

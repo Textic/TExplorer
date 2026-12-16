@@ -147,6 +147,12 @@ pub enum ActiveModal {
         side: PaneSide,
         paths: Vec<PathBuf>,
     },
+    ConfirmRemoveNetwork {
+        id: Uuid,
+        name: String,
+        host: String,
+        protocol_badge: &'static str,
+    },
     NetworkConnect(NetworkConnectModalState),
     P2p(P2pModalState),
     OpenWithPicker {
@@ -213,6 +219,7 @@ pub fn render_active_modal(
         ActiveModal::Settings => 1,
         ActiveModal::TextPrompt { .. } => 2,
         ActiveModal::ConfirmPermanentDelete { .. } => 3,
+        ActiveModal::ConfirmRemoveNetwork { .. } => 7,
         ActiveModal::NetworkConnect(_) => 4,
         ActiveModal::P2p(_) => 5,
         ActiveModal::OpenWithPicker { .. } => 6,
@@ -260,6 +267,13 @@ pub fn render_active_modal(
         ActiveModal::ConfirmPermanentDelete { paths, .. } => {
             render_delete_confirm_card(paths, p, cx).into_any_element()
         }
+        ActiveModal::ConfirmRemoveNetwork {
+            name,
+            host,
+            protocol_badge,
+            ..
+        } => render_remove_network_confirm_card(name, host, protocol_badge, p, cx)
+            .into_any_element(),
         ActiveModal::NetworkConnect(form) => {
             render_network_connect_modal(ws, form, p, cx).into_any_element()
         }
@@ -655,6 +669,98 @@ fn render_delete_confirm_card(
                                 .label("Delete Forever")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.confirm_permanent_delete(window, cx);
+                                })),
+                        ),
+                ),
+        )
+}
+
+fn render_remove_network_confirm_card(
+    name: &str,
+    host: &str,
+    protocol_badge: &'static str,
+    p: Palette,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement {
+    let summary: SharedString = i18n::tr2(
+        "modal.confirm_remove_network_body",
+        "name",
+        name,
+        "host",
+        if host.is_empty() {
+            protocol_badge.to_string()
+        } else {
+            format!("{protocol_badge} · {host}")
+        },
+    )
+    .into();
+
+    v_flex()
+        .id("confirm-remove-net-card")
+        .w(px(450.))
+        .bg(solid(p.bg_surface))
+        .border_1()
+        .border_color(solid(p.border))
+        .rounded(px(RADIUS_ROW))
+        .overflow_hidden()
+        .occlude()
+        .child(
+            h_flex()
+                .w_full()
+                .h(px(40.))
+                .px_3p5()
+                .items_center()
+                .justify_between()
+                .bg(solid(p.bg_elevated))
+                .border_b_1()
+                .border_color(solid(p.border_subtle))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Icon::new(LucideIcon::TriangleAlert)
+                                .small()
+                                .text_color(solid(p.status_error)),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(solid(p.status_error))
+                                .child(i18n::tr("modal.confirm_remove_network_title")),
+                        ),
+                ),
+        )
+        .child(
+            v_flex()
+                .p_4()
+                .gap_4()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(solid(p.text_secondary))
+                        .child(summary),
+                )
+                .child(
+                    h_flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("confirm-remove-net-cancel")
+                                .with_size(Size::Small)
+                                .label(i18n::tr("common.cancel"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.close_modal(cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("confirm-remove-net-ok")
+                                .with_size(Size::Small)
+                                .danger()
+                                .label(i18n::tr("common.remove"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.confirm_remove_network_connection(cx);
                                 })),
                         ),
                 ),
