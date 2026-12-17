@@ -1359,8 +1359,6 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
             let connected = ws.is_network_connected(conn.id);
             let open_label: SharedString = if connected {
                 i18n::tr("ctx.open").into()
-            } else if !conn.auto_connect {
-                i18n::tr("ctx.connect").into()
             } else {
                 i18n::tr("ctx.connect_open").into()
             };

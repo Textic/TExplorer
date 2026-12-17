@@ -107,9 +107,9 @@ pub struct NetworkConnection {
     /// such as `/root` and `/etc` can be browsed without enabling direct root SSH login.
     pub sftp_sudo: bool,
     pub save_password: bool,
-    /// When `true` (default), saves credentials and connects automatically on click.
-    /// When `false`, credentials are not persisted and clicking while disconnected opens the
-    /// connect prompt first so stale/expired passwords never trigger automatic lockouts.
+    /// When `true` (default), TExplorer automatically connects this entry in the background on
+    /// startup and restores open tabs pointing to it.
+    /// When `false`, it stays disconnected at startup and connects on demand when clicked.
     #[serde(default = "default_true")]
     pub auto_connect: bool,
 }

@@ -401,9 +401,9 @@ pub fn render_network_connect_modal(
                                                 .text_size(px(11.5))
                                                 .text_color(solid(p.text_muted))
                                                 .child(if auto_on {
-                                                    "Connects automatically when clicked or restored on startup."
+                                                    "Connects automatically in the background when TExplorer starts and restores tabs."
                                                 } else {
-                                                    "Manual: prompts before connecting so expired credentials never lock your account."
+                                                    "On demand: stays disconnected at startup and connects when you click it."
                                                 }),
                                         ),
                                 )
