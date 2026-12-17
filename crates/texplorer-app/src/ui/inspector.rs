@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use gpui_kit::{
     Context, ObjectFit, SharedString, StyledText,
     assets::IconName as LucideIcon,
@@ -76,7 +77,7 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                                     .with_size(Size::XSmall)
                                     .ghost()
                                     .icon(LucideIcon::Eye)
-                                    .tooltip("QuickLook (Space)")
+                                    .tooltip(tr("inspector.quicklook_tooltip"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.toggle_quicklook(cx);
                                     })),
@@ -87,7 +88,7 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                                 .with_size(Size::XSmall)
                                 .ghost()
                                 .icon(LucideIcon::X)
-                                .tooltip("Close Inspector (Alt+P)")
+                                .tooltip(tr("inspector.close_tooltip"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.toggle_inspector(cx);
                                 })),
@@ -106,7 +107,7 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                         .text_sm()
                         .font_semibold()
                         .text_color(solid(p.text_primary))
-                        .child("No selection"),
+                        .child(tr("inspector.no_selection")),
                 )
                 .child(
                     div()
@@ -263,7 +264,7 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                                         div()
                                             .text_size(px(13.))
                                             .text_color(solid(p.text_muted))
-                                            .child("Location"),
+                                            .child(tr("inspector.location")),
                                     )
                                     .child(
                                         div()
@@ -310,7 +311,7 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                                     Button::new("insp-extract-entry")
                                         .with_size(Size::Small)
                                         .primary()
-                                        .label("Extract Item")
+                                        .label(tr("inspector.extract_item"))
                                         .icon(LucideIcon::Download)
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.extract_archive_item_to_target(
@@ -341,7 +342,7 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                             .child(
                                 Button::new("insp-copy-path")
                                     .with_size(Size::Small)
-                                    .label("Copy Path")
+                                    .label(tr("inspector.copy_path"))
                                     .icon(LucideIcon::Copy)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.copy_path_to_clipboard(&copy_path, cx);
@@ -351,7 +352,7 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                                 el.child(
                                     Button::new("insp-terminal")
                                         .with_size(Size::Small)
-                                        .label("Open Terminal Here")
+                                        .label(tr("inspector.open_terminal_here"))
                                         .icon(LucideIcon::Terminal)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.open_terminal_at(&path, cx);
@@ -362,7 +363,7 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                                 el.child(
                                     Button::new("insp-pin")
                                         .with_size(Size::Small)
-                                        .label("Pin to Sidebar")
+                                        .label(tr("inspector.pin_to_sidebar"))
                                         .icon(LucideIcon::Pin)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.pin_folder(path.clone(), cx);
@@ -373,7 +374,7 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                                 el.child(
                                     Button::new("insp-props")
                                         .with_size(Size::Small)
-                                        .label("Properties")
+                                        .label(tr("inspector.properties"))
                                         .icon(LucideIcon::ExternalLink)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.show_properties_for(&path, cx);
@@ -416,13 +417,13 @@ fn render_lock_section(
                         .text_size(px(13.))
                         .font_semibold()
                         .text_color(solid(p.text_secondary))
-                        .child("FILE LOCKS"),
+                        .child(tr("inspector.file_locks_header")),
                 )
                 .child(
                     Button::new("insp-check-lock")
                         .with_size(Size::XSmall)
                         .ghost()
-                        .label("Check")
+                        .label(tr("inspector.check"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.check_locks_for_selection(cx);
                         })),
@@ -432,7 +433,7 @@ fn render_lock_section(
             FileLockStatus::NotChecked => div()
                 .text_size(px(13.))
                 .text_color(solid(p.text_muted))
-                .child("Inspect which processes hold open handles.")
+                .child(tr("inspector.file_locks_hint"))
                 .into_any_element(),
             FileLockStatus::Checking => {
                 let anim = ws.animation_mode(cx);
@@ -474,7 +475,7 @@ fn render_lock_section(
                         .text_xs()
                         .font_medium()
                         .text_color(solid(p.status_success))
-                        .child("Unlocked (no active locks)"),
+                        .child(tr("inspector.unlocked")),
                 )
                 .into_any_element(),
             FileLockStatus::LockedBy(procs) => v_flex()
@@ -516,17 +517,17 @@ fn render_lock_section(
             FileLockStatus::LockedUnknown => div()
                 .text_xs()
                 .text_color(solid(p.status_warning))
-                .child("Locked by an elevated or system process.")
+                .child(tr("inspector.locked_elevated"))
                 .into_any_element(),
             FileLockStatus::AccessDenied => div()
                 .text_xs()
                 .text_color(solid(p.status_error))
-                .child("Access denied while probing file lock.")
+                .child(tr("inspector.access_denied_lock"))
                 .into_any_element(),
             FileLockStatus::NotApplicable => div()
                 .text_size(px(13.))
                 .text_color(solid(p.text_muted))
-                .child("Not applicable to directories.")
+                .child(tr("inspector.not_applicable_dirs"))
                 .into_any_element(),
             FileLockStatus::Error(err) => div()
                 .text_size(px(13.))
@@ -566,13 +567,13 @@ fn render_hash_section(
                         .text_size(px(13.))
                         .font_semibold()
                         .text_color(solid(p.text_secondary))
-                        .child("CHECKSUMS"),
+                        .child(tr("inspector.checksums_header")),
                 )
                 .child(
                     Button::new("insp-compute-hash")
                         .with_size(Size::XSmall)
                         .ghost()
-                        .label("Compute")
+                        .label(tr("inspector.compute"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.compute_checksums_for_selection(cx);
                         })),
@@ -582,7 +583,7 @@ fn render_hash_section(
             HashInspectState::Idle => div()
                 .text_size(px(13.))
                 .text_color(solid(p.text_muted))
-                .child("Calculate streaming SHA-256 and MD5 digests.")
+                .child(tr("inspector.checksums_hint"))
                 .into_any_element(),
             HashInspectState::Computing => {
                 let anim = ws.animation_mode(cx);
@@ -599,7 +600,7 @@ fn render_hash_section(
                         div()
                             .text_size(px(13.))
                             .text_color(solid(p.status_info))
-                            .child("Computing SHA-256 & MD5..."),
+                            .child(tr("inspector.computing_checksums")),
                         "insp-hash-pulse",
                         anim,
                     ))
@@ -754,7 +755,7 @@ fn render_inline_preview(
                 div()
                     .text_xs()
                     .text_color(solid(p.text_muted))
-                    .child("Loading preview..."),
+                    .child(tr("inspector.loading_preview")),
                 "insp-preview-loading-pulse",
                 anim,
             ))
