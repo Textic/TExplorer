@@ -355,6 +355,10 @@ enum BgEvent {
         result: Result<String, String>,
     },
     SmbSessionsProbed(Vec<String>),
+    AutoConnectReady {
+        conn_id: Uuid,
+        smb_host: Option<String>,
+    },
     SmbConnectFinished {
         conn_id: Option<Uuid>,
         unc: String,
@@ -1028,7 +1032,7 @@ impl Workspace {
         }
 
         ws.refresh_service_status(cx);
-        ws.refresh_connected_smb_shares();
+        ws.startup_probe_and_autoconnect_network();
         let assoc_tx = ws.bg_tx.clone();
         watch_file_associations(move || {
             let _ = assoc_tx.unbounded_send(BgEvent::FileAssociationsChanged);
@@ -2163,6 +2167,44 @@ impl Workspace {
                 if changed {
                     cx.notify();
                 }
+            }
+            BgEvent::AutoConnectReady { conn_id, smb_host } => {
+                if let Some(ref host) = smb_host {
+                    self.connected_smb_ids.insert(conn_id);
+                    self.mark_smb_path_connected(Path::new(host));
+                    let panes_to_retry: Vec<(Uuid, PaneSide)> = self
+                        .tabs
+                        .iter()
+                        .flat_map(|tab| {
+                            let tid = tab.model.id;
+                            let mut matches = Vec::new();
+                            if tab.model.left.error.is_some()
+                                && tab
+                                    .model
+                                    .left
+                                    .location
+                                    .as_local_path()
+                                    .is_some_and(|p| smb_path_matches_share(p, host))
+                            {
+                                matches.push((tid, PaneSide::Left));
+                            }
+                            if let Some(ref right) = tab.model.right
+                                && right.error.is_some()
+                                && right
+                                    .location
+                                    .as_local_path()
+                                    .is_some_and(|p| smb_path_matches_share(p, host))
+                            {
+                                matches.push((tid, PaneSide::Right));
+                            }
+                            matches
+                        })
+                        .collect();
+                    for (tid, side) in panes_to_retry {
+                        self.reload_pane_by_id(tid, side, cx);
+                    }
+                }
+                cx.notify();
             }
             BgEvent::SmbConnectFinished {
                 conn_id,
@@ -8459,22 +8501,109 @@ impl Workspace {
         self.remote_pool.is_connected(id) || self.connected_smb_ids.contains(&id)
     }
 
-    fn refresh_connected_smb_shares(&self) {
-        if !self
+    fn startup_probe_and_autoconnect_network(&self) {
+        let has_smb = self
             .settings
             .network_connections
             .iter()
-            .any(|c| c.protocol == NetworkProtocol::Smb)
-        {
+            .any(|c| c.protocol == NetworkProtocol::Smb);
+        let run_auto_connect = !STARTUP_AUTO_CONNECT_RAN.swap(true, Ordering::AcqRel);
+        let auto_conns: Vec<NetworkConnection> = if run_auto_connect {
+            self.settings
+                .network_connections
+                .iter()
+                .filter(|c| c.auto_connect)
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        if !has_smb && auto_conns.is_empty() {
             return;
         }
+
         let tx = self.bg_tx.clone();
+        let pool = self.remote_pool.clone();
         tokio_runtime().spawn(async move {
-            let shares = tokio::task::spawn_blocking(list_connected_smb_shares)
-                .await
-                .unwrap_or_default();
-            if !shares.is_empty() {
-                let _ = tx.unbounded_send(BgEvent::SmbSessionsProbed(shares));
+            let existing_shares = if has_smb {
+                let shares = tokio::task::spawn_blocking(list_connected_smb_shares)
+                    .await
+                    .unwrap_or_default();
+                if !shares.is_empty() {
+                    let _ = tx.unbounded_send(BgEvent::SmbSessionsProbed(shares.clone()));
+                }
+                shares
+            } else {
+                Vec::new()
+            };
+
+            for conn in auto_conns {
+                if !should_auto_connect_on_startup(&conn, &existing_shares) {
+                    continue;
+                }
+                let tx_item = tx.clone();
+                let pool_item = pool.clone();
+                tokio::spawn(async move {
+                    match conn.protocol {
+                        NetworkProtocol::Smb => {
+                            let conn_id = conn.id;
+                            let host = conn.host.clone();
+                            let user = conn.username.clone();
+                            let save_pass = conn.save_password;
+                            let ok = tokio::task::spawn_blocking(move || {
+                                let pass = save_pass
+                                    .then(|| load_network_password(&conn_id.to_string()))
+                                    .flatten()
+                                    .unwrap_or_default();
+                                connect_smb_share(
+                                    &host,
+                                    (!user.is_empty()).then_some(user.as_str()),
+                                    (!pass.is_empty()).then_some(pass.as_str()),
+                                )
+                                .is_ok()
+                            })
+                            .await
+                            .unwrap_or(false);
+                            if ok {
+                                let _ = tx_item.unbounded_send(BgEvent::AutoConnectReady {
+                                    conn_id,
+                                    smb_host: Some(conn.host),
+                                });
+                            }
+                        }
+                        NetworkProtocol::Sftp
+                        | NetworkProtocol::Ftp
+                        | NetworkProtocol::Ftps
+                        | NetworkProtocol::WebDav => {
+                            if pool_item.is_connected(conn.id) {
+                                return;
+                            }
+                            let conn_id = conn.id;
+                            let save_pass = conn.save_password;
+                            let creds = tokio::task::spawn_blocking(move || {
+                                let password = save_pass
+                                    .then(|| load_network_password(&conn_id.to_string()))
+                                    .flatten();
+                                let sudo_password = save_pass
+                                    .then(|| load_network_password(&format!("{conn_id}:sudo")))
+                                    .flatten();
+                                RemoteCredentials {
+                                    password,
+                                    sudo_password,
+                                }
+                            })
+                            .await
+                            .unwrap_or_default();
+                            if pool_item.test_connection(&conn, &creds).await.is_ok() {
+                                let _ = tx_item.unbounded_send(BgEvent::AutoConnectReady {
+                                    conn_id,
+                                    smb_host: None,
+                                });
+                            }
+                        }
+                    }
+                });
             }
         });
     }
@@ -8691,7 +8820,7 @@ impl Workspace {
             InputState::new(window, cx).placeholder("Auto-detected from system ~/.ssh")
         });
 
-        let focus_password = editing_id.is_some() && !auto_connect && !init_host.is_empty();
+        let focus_password = editing_id.is_some() && !save_password && !init_host.is_empty();
         name_input.update(cx, |s, cx| s.set_value(init_name, window, cx));
         host_input.update(cx, |s, cx| s.set_value(init_host, window, cx));
         port_input.update(cx, |s, cx| s.set_value(init_port, window, cx));
@@ -9137,10 +9266,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let already_connected = self.is_network_connected(conn.id);
-        if !explicit_connect && !conn.auto_connect && !already_connected {
-            self.open_network_connect_modal(Some(conn), None, window, cx);
-            return;
-        }
 
         match conn.protocol {
             NetworkProtocol::Smb => {
@@ -12077,6 +12202,25 @@ fn apply_entry_left_mouse_down_selection(
     }
 }
 
+static STARTUP_AUTO_CONNECT_RAN: AtomicBool = AtomicBool::new(false);
+
+fn should_auto_connect_on_startup(
+    conn: &NetworkConnection,
+    existing_smb_shares: &[String],
+) -> bool {
+    if !conn.auto_connect {
+        return false;
+    }
+    if conn.protocol == NetworkProtocol::Smb
+        && existing_smb_shares
+            .iter()
+            .any(|s| smb_path_matches_share(Path::new(s), &conn.host))
+    {
+        return false;
+    }
+    true
+}
+
 #[cfg(test)]
 mod transfer_drop_tests {
     use super::*;
@@ -12439,5 +12583,41 @@ mod transfer_drop_tests {
 
         // Short paths with no horizontal overflow stay at 0.0 and pinned.
         assert_eq!(compute_breadcrumb_scroll_offset(0.0, 0.0, 40.0), (0.0, true));
+    }
+
+    #[test]
+    fn auto_connect_only_triggers_for_enabled_and_unconnected_entries() {
+        let smb_auto = NetworkConnection {
+            name: "NAS Media".into(),
+            protocol: NetworkProtocol::Smb,
+            host: r"\\192.168.1.10\media".into(),
+            auto_connect: true,
+            ..Default::default()
+        };
+        let smb_manual = NetworkConnection {
+            name: "Work Share".into(),
+            protocol: NetworkProtocol::Smb,
+            host: r"\\192.168.1.20\docs".into(),
+            auto_connect: false,
+            ..Default::default()
+        };
+        let sftp_auto = NetworkConnection {
+            name: "Prod VPS".into(),
+            protocol: NetworkProtocol::Sftp,
+            host: "10.0.0.5".into(),
+            auto_connect: true,
+            ..Default::default()
+        };
+
+        assert!(should_auto_connect_on_startup(&smb_auto, &[]));
+        assert!(!should_auto_connect_on_startup(
+            &smb_auto,
+            &[r"\\192.168.1.10\media".to_string()]
+        ));
+        assert!(!should_auto_connect_on_startup(&smb_manual, &[]));
+        assert!(should_auto_connect_on_startup(
+            &sftp_auto,
+            &[r"\\192.168.1.10\media".to_string()]
+        ));
     }
 }
