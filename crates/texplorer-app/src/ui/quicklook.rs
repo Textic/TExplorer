@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 use texplorer_core::FileEntry;
 
+use crate::i18n::tr;
 use crate::preview::PreviewPayload;
 use crate::theme::{
     Palette, RADIUS_CONTROL, RADIUS_ROW, file_kind_visual, format_size, format_timestamp,
@@ -162,7 +163,7 @@ pub fn render_quicklook_modal(
                     div()
                         .text_xs()
                         .text_color(solid(p.text_muted))
-                        .child("Loading preview..."),
+                        .child(tr("quicklook.loading_preview")),
                     "ql-loading-pulse",
                     anim,
                 ))
@@ -295,7 +296,7 @@ pub fn render_quicklook_modal(
                             .pt_3()
                             .text_xs()
                             .text_color(solid(p.text_muted))
-                            .child("Preview truncated to first 192 KiB."),
+                            .child(tr("quicklook.preview_truncated")),
                     )
                 })
                 .into_any_element(),
@@ -474,7 +475,7 @@ pub fn render_quicklook_modal(
                                     Button::new("ql-open")
                                         .with_size(Size::XSmall)
                                         .primary()
-                                        .label("Open")
+                                        .label(tr("quicklook.open"))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.close_quicklook(cx);
                                             this.open_location_or_file(
@@ -672,7 +673,7 @@ fn render_pdf_preview_body(
                                 .ghost()
                                 .icon(LucideIcon::ChevronLeft)
                                 .disabled(!can_prev)
-                                .tooltip("Previous Page (← / PgUp)")
+                                .tooltip(tr("quicklook.prev_page"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.pdf_step_page(-1, cx);
                                 })),
@@ -696,7 +697,7 @@ fn render_pdf_preview_body(
                                 .ghost()
                                 .icon(LucideIcon::ChevronRight)
                                 .disabled(!can_next)
-                                .tooltip("Next Page (→ / PgDn)")
+                                .tooltip(tr("quicklook.next_page"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.pdf_step_page(1, cx);
                                 })),
@@ -710,7 +711,7 @@ fn render_pdf_preview_body(
                             Button::new("ql-pdf-zoom-fit")
                                 .with_size(Size::XSmall)
                                 .ghost()
-                                .label("Fit")
+                                .label(tr("quicklook.fit"))
                                 .disabled(is_fit)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.pdf_set_zoom(1.0, cx);
@@ -722,7 +723,7 @@ fn render_pdf_preview_body(
                                 .ghost()
                                 .label("−")
                                 .disabled(zoom <= 1.0)
-                                .tooltip("Zoom Out")
+                                .tooltip(tr("quicklook.zoom_out"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.pdf_adjust_zoom(-0.25, cx);
                                 })),
@@ -742,7 +743,7 @@ fn render_pdf_preview_body(
                                 .ghost()
                                 .label("+")
                                 .disabled(zoom >= 2.0)
-                                .tooltip("Zoom In")
+                                .tooltip(tr("quicklook.zoom_in"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.pdf_adjust_zoom(0.25, cx);
                                 })),
@@ -797,7 +798,7 @@ fn render_video_player_body(
         div()
             .text_xs()
             .text_color(solid(p.text_muted))
-            .child("Loading video...")
+            .child(tr("quicklook.loading_video"))
             .into_any_element()
     };
 

@@ -18,6 +18,7 @@ use crate::ui::motion::{
     animate_spinner,
 };
 use crate::ui::workspace::Workspace;
+use crate::i18n::tr;
 
 /// Renders the bottom-right floating Transfer Queue drawer showing active and recent copy/move jobs.
 pub fn render_transfer_drawer(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoElement {
@@ -73,7 +74,7 @@ pub fn render_transfer_drawer(ws: &Workspace, cx: &mut Context<Workspace>) -> im
                                 .text_size(px(13.))
                                 .font_semibold()
                                 .text_color(solid(p.text_secondary))
-                                .child("TRANSFERS"),
+                                .child(tr("transfers.title")),
                         ),
                 )
                 .when(has_finished, |el| {
@@ -92,7 +93,7 @@ pub fn render_transfer_drawer(ws: &Workspace, cx: &mut Context<Workspace>) -> im
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.clear_finished_transfers(cx);
                             }))
-                            .child("Clear finished"),
+                            .child(tr("transfers.clear_finished")),
                     )
                 }),
         )
@@ -183,7 +184,7 @@ pub fn render_transfer_drawer(ws: &Workspace, cx: &mut Context<Workspace>) -> im
                                             .with_size(Size::XSmall)
                                             .ghost()
                                             .icon(LucideIcon::X)
-                                            .tooltip("Cancel")
+                                            .tooltip(tr("transfers.cancel"))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.cancel_transfer(job_id, cx);
                                             })),
@@ -195,7 +196,7 @@ pub fn render_transfer_drawer(ws: &Workspace, cx: &mut Context<Workspace>) -> im
                                             .with_size(Size::XSmall)
                                             .ghost()
                                             .icon(LucideIcon::X)
-                                            .tooltip("Dismiss")
+                                            .tooltip(tr("transfers.dismiss"))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.dismiss_transfer(job_id, cx);
                                             })),
@@ -331,7 +332,7 @@ pub fn render_conflict_modal(
                                 .text_sm()
                                 .font_semibold()
                                 .text_color(solid(p.text_primary))
-                                .child("Replace or Skip Item?"),
+                                .child(tr("transfers.conflict_title")),
                         ),
                 )
                 .child(
@@ -410,7 +411,7 @@ pub fn render_conflict_modal(
                                     div()
                                         .text_xs()
                                         .text_color(solid(p.text_secondary))
-                                        .child("Apply this decision to all remaining conflicts"),
+                                        .child(tr("transfers.apply_all_conflicts")),
                                 ),
                         )
                         // Action buttons
@@ -423,7 +424,7 @@ pub fn render_conflict_modal(
                                     Button::new("cfl-cancel")
                                         .with_size(Size::Small)
                                         .ghost()
-                                        .label("Cancel")
+                                        .label(tr("transfers.cancel"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.resolve_active_conflict(
                                                 ConflictResolution::Cancel,
@@ -434,7 +435,7 @@ pub fn render_conflict_modal(
                                 .child(
                                     Button::new("cfl-skip")
                                         .with_size(Size::Small)
-                                        .label("Skip")
+                                        .label(tr("transfers.skip"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.resolve_active_conflict(
                                                 ConflictResolution::Skip,
@@ -445,7 +446,7 @@ pub fn render_conflict_modal(
                                 .child(
                                     Button::new("cfl-keep")
                                         .with_size(Size::Small)
-                                        .label("Keep Both")
+                                        .label(tr("transfers.keep_both"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.resolve_active_conflict(
                                                 ConflictResolution::KeepBoth,
@@ -457,7 +458,7 @@ pub fn render_conflict_modal(
                                     Button::new("cfl-overwrite")
                                         .with_size(Size::Small)
                                         .primary()
-                                        .label("Overwrite")
+                                        .label(tr("transfers.overwrite"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.resolve_active_conflict(
                                                 ConflictResolution::Overwrite,

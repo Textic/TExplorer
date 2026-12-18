@@ -25,6 +25,7 @@ use crate::theme::{
 };
 use crate::ui::motion::{animate_backdrop, animate_modal_card, animate_pulse, animate_spinner};
 use crate::ui::workspace::Workspace;
+use crate::i18n::tr;
 
 /// Interactive state for the `Ctrl+K` Global Search overlay.
 pub struct GlobalSearchState {
@@ -219,7 +220,7 @@ pub fn render_global_search_modal(
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.set_global_search_scope(SearchScope::Global, cx);
                                         }))
-                                        .child("Everywhere"),
+                                        .child(tr("global_search.everywhere")),
                                 )
                                 .when(has_folder_scope, |el| {
                                     let active_dir = state.active_folder.clone().unwrap();
@@ -373,7 +374,7 @@ pub fn render_global_search_modal(
                                                     cx,
                                                 );
                                             }))
-                                            .child("Setup MFT Service"),
+                                            .child(tr("global_search.setup_mft")),
                                     )
                                 })
                                 .when(has_query, |el| {
@@ -394,7 +395,7 @@ pub fn render_global_search_modal(
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.open_global_search_in_tab(window, cx);
                                             }))
-                                            .child("Open in Tab"),
+                                            .child(tr("global_search.open_in_tab")),
                                     )
                                 }),
                         ),
@@ -418,13 +419,13 @@ pub fn render_global_search_modal(
                                     .text_sm()
                                     .font_semibold()
                                     .text_color(solid(p.text_primary))
-                                    .child("Instant Global File Search"),
+                                    .child(tr("global_search.empty_title")),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(solid(p.text_muted))
-                                    .child("Type any filename or combine filters like ext:rs, size:>50mb, dir:, !target, or /regex/."),
+                                    .child(tr("global_search.empty_hint")),
                             )
                             .into_any_element()
                     } else if result_count == 0 && !searching {
@@ -438,13 +439,13 @@ pub fn render_global_search_modal(
                                     .text_sm()
                                     .font_semibold()
                                     .text_color(solid(p.text_primary))
-                                    .child("No matches found"),
+                                    .child(tr("global_search.no_matches")),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(solid(p.text_muted))
-                                    .child("Try broadening your search terms or switching scope to Everywhere."),
+                                    .child(tr("global_search.no_matches_hint")),
                             )
                             .into_any_element()
                     } else {
@@ -476,7 +477,7 @@ pub fn render_global_search_modal(
                             div()
                                 .text_size(px(13.))
                                 .text_color(solid(p.text_muted))
-                                .child("↑ / ↓ Navigate   •   Enter Open   •   Shift+Enter Open in Tab   •   Esc Close"),
+                                .child(tr("global_search.footer_shortcuts")),
                         ),
                 ),
             "global-search-card-anim",
