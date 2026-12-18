@@ -74,6 +74,12 @@ impl PaneSide {
     }
 }
 
+struct SelectionSnapshot {
+    selected: HashSet<Location>,
+    anchor: Option<Location>,
+    cursor: Option<Location>,
+}
+
 /// Multi-selection state supporting single-click, Ctrl-toggle, Shift-range, and keyboard navigation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SelectionSet {
@@ -384,21 +390,91 @@ impl PaneModel {
 
     /// Replaces the raw entries assuming they were already sorted off the UI thread by `self.sort`.
     pub fn set_presorted_entries(&mut self, entries: Vec<FileEntry>) {
+        let prev_sel = if self.pending_select_name.is_some() {
+            None
+        } else {
+            self.capture_selection_locations()
+        };
         self.entries = entries;
         self.loading = false;
         self.error = None;
-        self.rebuild_filter();
+        self.rebuild_filter_raw();
 
-        if let Some(target_name) = self.pending_select_name.take()
-            && let Some(visible_idx) = self.filtered_indices.iter().position(|&idx| {
+        if let Some(target_name) = self.pending_select_name.take() {
+            self.selection.clear();
+            if let Some(visible_idx) = self.filtered_indices.iter().position(|&idx| {
                 self.entries[idx]
                     .name
                     .eq_ignore_ascii_case(&target_name)
-            })
-        {
-            self.selection.select_only(visible_idx);
+            }) {
+                self.selection.select_only(visible_idx);
+            }
+        } else {
+            self.restore_selection_locations(prev_sel);
         }
         self.recompute_selection_bytes();
+    }
+
+    fn capture_selection_locations(&self) -> Option<SelectionSnapshot> {
+        if self.selection.selected.is_empty()
+            && self.selection.anchor.is_none()
+            && self.selection.cursor.is_none()
+        {
+            return None;
+        }
+        let selected: HashSet<Location> = self
+            .selected_entries()
+            .into_iter()
+            .map(|e| e.location.clone())
+            .collect();
+        let anchor = self
+            .selection
+            .anchor
+            .and_then(|vis_idx| self.visible_entry(vis_idx))
+            .map(|e| e.location.clone());
+        let cursor = self
+            .selection
+            .cursor
+            .and_then(|vis_idx| self.visible_entry(vis_idx))
+            .map(|e| e.location.clone());
+        Some(SelectionSnapshot {
+            selected,
+            anchor,
+            cursor,
+        })
+    }
+
+    fn restore_selection_locations(&mut self, snapshot: Option<SelectionSnapshot>) {
+        self.selection.clear();
+        let Some(snap) = snapshot else {
+            return;
+        };
+        if snap.selected.is_empty() && snap.anchor.is_none() && snap.cursor.is_none() {
+            return;
+        }
+        for (vis_idx, &entry_idx) in self.filtered_indices.iter().enumerate() {
+            let loc = &self.entries[entry_idx].location;
+            if snap.selected.contains(loc) {
+                self.selection.selected.insert(vis_idx);
+            }
+            if snap.anchor.as_ref() == Some(loc) {
+                self.selection.anchor = Some(vis_idx);
+            }
+            if snap.cursor.as_ref() == Some(loc) {
+                self.selection.cursor = Some(vis_idx);
+            }
+        }
+        if !self.selection.selected.is_empty() {
+            if self.selection.anchor.is_none() {
+                self.selection.anchor = self.selection.selected.iter().next().copied();
+            }
+            if self.selection.cursor.is_none() {
+                self.selection.cursor = self.selection.selected.iter().next_back().copied();
+            }
+        } else {
+            self.selection.anchor = None;
+            self.selection.cursor = None;
+        }
     }
 
     /// Recomputes `selected_bytes` after any selection or folder-size change so UI renders in O(1).
@@ -416,32 +492,23 @@ impl PaneModel {
 
     /// Re-sorts existing entries in place and refreshes the filtered view in O(N log N) time.
     pub fn resort(&mut self) {
-        let previously_selected: HashSet<Location> = self
-            .selected_entries()
-            .into_iter()
-            .map(|e| e.location.clone())
-            .collect();
-
+        let prev_sel = self.capture_selection_locations();
         crate::entry::sort_entries(&mut self.entries, self.sort);
-        self.rebuild_filter();
-
-        self.selection.clear();
-        if !previously_selected.is_empty() {
-            for (vis_idx, &entry_idx) in self.filtered_indices.iter().enumerate() {
-                if previously_selected.contains(&self.entries[entry_idx].location) {
-                    self.selection.selected.insert(vis_idx);
-                    if self.selection.anchor.is_none() {
-                        self.selection.anchor = Some(vis_idx);
-                    }
-                    self.selection.cursor = Some(vis_idx);
-                }
-            }
-        }
+        self.rebuild_filter_raw();
+        self.restore_selection_locations(prev_sel);
         self.recompute_selection_bytes();
     }
 
-    /// Rebuilds `filtered_indices` and `details_rows` using `show_hidden`, `quick_filter`, and `group_by`.
+    /// Rebuilds `filtered_indices` and `details_rows` using `show_hidden`, `quick_filter`, and `group_by`,
+    /// preserving selection by entry identity (`Location`) rather than numeric row index.
     pub fn rebuild_filter(&mut self) {
+        let prev_sel = self.capture_selection_locations();
+        self.rebuild_filter_raw();
+        self.restore_selection_locations(prev_sel);
+        self.recompute_selection_bytes();
+    }
+
+    fn rebuild_filter_raw(&mut self) {
         let needle = self.quick_filter.trim().to_ascii_lowercase();
         let needle_bytes = needle.as_bytes();
         self.filtered_indices.clear();
@@ -502,7 +569,6 @@ impl PaneModel {
             }
         }
 
-        self.selection.clamp_to(self.filtered_indices.len());
         self.recompute_selection_bytes();
     }
 
@@ -887,5 +953,48 @@ mod tests {
                 count: 1
             }
         ));
+    }
+
+    #[test]
+    fn selection_tracks_item_identity_and_clears_deleted_rows_on_reload() {
+        let make_file = |name: &str| FileEntry {
+            name: name.into(),
+            extension: "txt".into(),
+            location: Location::local(format!("/tmp/{name}")),
+            kind: FileKind::Document,
+            size: Some(10),
+            modified_secs: 0,
+            created_secs: 0,
+            type_label: "Text".into(),
+            flags: crate::entry::EntryFlags::empty(),
+        };
+
+        let mut pane = PaneModel::new(Location::local("/tmp"), ViewMode::Details, true);
+        pane.set_entries(vec![
+            make_file("a.txt"),
+            make_file("b.txt"),
+            make_file("c.txt"),
+            make_file("d.txt"),
+        ]);
+
+        // Select first two files (rows 0 and 1), then simulate deleting them.
+        pane.selection.select_only(0);
+        pane.selection.toggle(1);
+        assert_eq!(pane.selection.len(), 2);
+
+        pane.set_entries(vec![make_file("c.txt"), make_file("d.txt")]);
+        // Rows 0 and 1 now hold c.txt and d.txt, so they must NOT inherit the deleted selection.
+        assert!(pane.selection.is_empty());
+        assert_eq!(pane.selection.anchor, None);
+        assert_eq!(pane.selection.cursor, None);
+        assert_eq!(pane.selected_bytes, 0);
+
+        // Select d.txt (now row 1), then delete c.txt (row 0) externally -> d.txt slides to row 0 and stays selected.
+        pane.selection.select_only(1);
+        pane.set_entries(vec![make_file("d.txt")]);
+        assert_eq!(pane.selection.selected.iter().copied().collect::<Vec<_>>(), vec![0]);
+        assert_eq!(pane.selection.anchor, Some(0));
+        assert_eq!(pane.selection.cursor, Some(0));
+        assert_eq!(pane.visible_entry(0).unwrap().name, "d.txt");
     }
 }

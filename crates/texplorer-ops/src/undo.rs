@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use texplorer_platform::{
-    ElevatedOpError, elevated_rename_item, elevated_transfer_paths, is_elevated, move_to_trash,
+    ElevatedOpError, TrashedItem, elevated_rename_item, elevated_transfer_paths, is_elevated,
+    move_to_trash, move_to_trash_tracked, restore_trash_items,
 };
 use uuid::Uuid;
 
@@ -18,6 +19,7 @@ pub enum UndoAction {
     Copy { created: Vec<PathBuf> },
     CreateDir { path: PathBuf },
     CreateFile { path: PathBuf },
+    Trash { items: Vec<TrashedItem> },
 }
 
 impl UndoAction {
@@ -54,10 +56,35 @@ impl UndoAction {
                     .unwrap_or_default();
                 format!("Create file \"{name}\"")
             }
+            Self::Trash { items } => {
+                if items.len() == 1 {
+                    let name = items[0]
+                        .original_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| items[0].original_path.display().to_string());
+                    format!("Delete \"{name}\"")
+                } else {
+                    format!("Delete {} item(s)", items.len())
+                }
+            }
         }
     }
 
-    fn execute_undo(&self) -> Result<Option<Self>, String> {
+    /// Returns the primary restored path after undoing this action (used to focus it in the pane).
+    pub fn undo_focus_path(&self) -> Option<&Path> {
+        match self {
+            Self::Rename { from, .. } => Some(from.as_path()),
+            Self::BulkRename { pairs } => pairs.first().map(|(from, _)| from.as_path()),
+            Self::Move { pairs } | Self::GroupIntoFolder { pairs, .. } => {
+                pairs.first().map(|(orig, _)| orig.as_path())
+            }
+            Self::Trash { items } => items.first().map(|i| i.original_path.as_path()),
+            Self::Copy { .. } | Self::CreateDir { .. } | Self::CreateFile { .. } => None,
+        }
+    }
+
+    pub fn execute_undo(&self) -> Result<Option<Self>, String> {
         match self {
             Self::Rename { from, to } => {
                 if !to.exists() {
@@ -179,10 +206,38 @@ impl UndoAction {
                 }
                 Ok(Some(Self::CreateFile { path: path.clone() }))
             }
+            Self::Trash { items } => {
+                if items.is_empty() {
+                    return Err("Cannot undo delete: no trashed items were recorded.".to_string());
+                }
+                for item in items {
+                    if item.original_path.symlink_metadata().is_ok() {
+                        return Err(format!(
+                            "Cannot undo delete: \"{}\" already exists.",
+                            item.original_path.display()
+                        ));
+                    }
+                }
+                let ids: Vec<String> = items.iter().map(|i| i.trash_id.clone()).collect();
+                let restored = restore_trash_items(&ids)?;
+                if restored == 0 {
+                    let bin = if cfg!(target_os = "windows") {
+                        "Recycle Bin"
+                    } else {
+                        "Trash"
+                    };
+                    return Err(format!(
+                        "Cannot undo delete: item(s) are no longer in the {bin}."
+                    ));
+                }
+                Ok(Some(Self::Trash {
+                    items: items.clone(),
+                }))
+            }
         }
     }
 
-    fn execute_redo(&self) -> Result<Self, String> {
+    pub fn execute_redo(&self) -> Result<Self, String> {
         match self {
             Self::Rename { from, to } => {
                 if !from.exists() {
@@ -260,6 +315,18 @@ impl UndoAction {
                 Ok(self.clone())
             }
             Self::Copy { .. } => Err("Redoing an undone copy is not supported.".to_string()),
+            Self::Trash { items } => {
+                let existing: Vec<PathBuf> = items
+                    .iter()
+                    .map(|i| i.original_path.clone())
+                    .filter(|p| p.symlink_metadata().is_ok())
+                    .collect();
+                if existing.is_empty() {
+                    return Err("Cannot redo delete: item(s) no longer exist.".to_string());
+                }
+                let new_records = move_to_trash_tracked(&existing)?;
+                Ok(Self::Trash { items: new_records })
+            }
         }
     }
 }
@@ -361,6 +428,28 @@ impl UndoHistory {
             self.undo_stack.remove(0);
         }
         self.redo_stack.clear();
+    }
+
+    pub fn pop_undo(&mut self) -> Option<UndoAction> {
+        self.undo_stack.pop()
+    }
+
+    pub fn pop_redo(&mut self) -> Option<UndoAction> {
+        self.redo_stack.pop()
+    }
+
+    pub fn push_undo_preserve_redo(&mut self, action: UndoAction) {
+        self.undo_stack.push(action);
+        if self.undo_stack.len() > Self::MAX_ENTRIES {
+            self.undo_stack.remove(0);
+        }
+    }
+
+    pub fn push_redo(&mut self, action: UndoAction) {
+        self.redo_stack.push(action);
+        if self.redo_stack.len() > Self::MAX_ENTRIES {
+            self.redo_stack.remove(0);
+        }
     }
 
     pub fn can_undo(&self) -> bool {
@@ -487,6 +576,45 @@ mod tests {
         hist.redo().unwrap();
         assert!(grouped_dir.is_dir() && d1.exists() && d2.exists());
         assert!(!f1.exists() && !f2.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn trash_undo_action_formats_label_and_guards_existing_destination() {
+        let root = std::env::temp_dir().join(format!(
+            "texplorer_undo_trash_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let existing = root.join("conflict.txt");
+        std::fs::write(&existing, b"keep me").unwrap();
+
+        let single = UndoAction::Trash {
+            items: vec![TrashedItem {
+                trash_id: "fake-id".into(),
+                original_path: existing.clone(),
+            }],
+        };
+        assert_eq!(single.label(), "Delete \"conflict.txt\"");
+        assert_eq!(single.undo_focus_path(), Some(existing.as_path()));
+        let err = single.execute_undo().unwrap_err();
+        assert!(err.contains("already exists"));
+
+        let multi = UndoAction::Trash {
+            items: vec![
+                TrashedItem {
+                    trash_id: "id-1".into(),
+                    original_path: root.join("a.txt"),
+                },
+                TrashedItem {
+                    trash_id: "id-2".into(),
+                    original_path: root.join("b.txt"),
+                },
+            ],
+        };
+        assert_eq!(multi.label(), "Delete 2 item(s)");
 
         let _ = std::fs::remove_dir_all(&root);
     }
