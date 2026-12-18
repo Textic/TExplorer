@@ -69,8 +69,8 @@ pub use single_instance::{
 };
 pub use theme_detect::system_prefers_dark_mode;
 pub use trash_bin::{
-    TrashEntry, empty_trash, list_trash_items, purge_trash_items, restore_all_trash_items,
-    restore_trash_items,
+    TrashEntry, TrashedItem, empty_trash, list_trash_items, move_to_trash_tracked,
+    purge_trash_items, restore_all_trash_items, restore_trash_items,
 };
 pub use tray::{TrayCommand, TrayIconGuard, start_system_tray};
 pub use video_player::{

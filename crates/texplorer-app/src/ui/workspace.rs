@@ -57,16 +57,16 @@ use texplorer_ops::{
 use texplorer_platform::{
     DefaultExplorerStatus, DesktopAppEntry, DirectoryWatcher, FileLockStatus, FilePickerOptions,
     LaunchIntent, LockedLuksVolume, NativeDragOutcome, NativeDropEvent, ShellWorker, TrashEntry,
-    VideoNotify, VideoPlayerHandle, VideoStartOptions, bring_current_process_window_to_front,
-    connect_smb_share, create_hardlink, create_symlink, cursor_screen_pos,
-    resolve_smb_local_path,
-    delete_network_password, delete_permanently_batch, disconnect_smb_share,
-    discover_directory_scripts, elevated_new_item, elevated_rename_item, empty_trash,
-    enable_default_explorer, get_clipboard_files, inspect_file_lock, install_native_drop_target,
-    is_access_denied_message, is_elevated, is_startup_prewarm_enabled, launch_with_desktop_app,
-    list_connected_smb_shares, list_gtk_bookmarks, list_known_folders, list_locked_luks_volumes,
-    list_open_with_apps, list_trash_items, list_volumes, list_wsl_distros, load_network_password,
-    move_to_trash, open_in_editor, open_item, open_terminal_here, pick_files_dialog,
+    TrashedItem, VideoNotify, VideoPlayerHandle, VideoStartOptions,
+    bring_current_process_window_to_front, connect_smb_share, create_hardlink, create_symlink,
+    cursor_screen_pos, resolve_smb_local_path, delete_network_password, delete_permanently_batch,
+    disconnect_smb_share, discover_directory_scripts, elevated_new_item, elevated_rename_item,
+    empty_trash, enable_default_explorer, get_clipboard_files, inspect_file_lock,
+    install_native_drop_target, is_access_denied_message, is_elevated, is_startup_prewarm_enabled,
+    launch_with_desktop_app, list_connected_smb_shares, list_gtk_bookmarks, list_known_folders,
+    list_locked_luks_volumes, list_open_with_apps, list_trash_items, list_volumes,
+    list_wsl_distros, load_network_password, move_to_trash_tracked, open_in_editor, open_item,
+    open_terminal_here, pick_files_dialog,
     pick_folder_dialog, purge_trash_items, query_default_explorer_status, restore_all_trash_items,
     restore_trash_items, restore_windows_explorer, reveal_in_windows_explorer, run_custom_script,
     save_network_password, set_clipboard_files, set_linux_icon_theme, set_startup_prewarm,
@@ -391,7 +391,17 @@ enum BgEvent {
         path: PathBuf,
         name: String,
         permanent: bool,
-        result: Result<(), String>,
+        result: Result<Vec<TrashedItem>, String>,
+    },
+    TrashDeleteFinished {
+        side: PaneSide,
+        count: usize,
+        result: Result<Vec<TrashedItem>, String>,
+    },
+    UndoRedoFinished {
+        is_undo: bool,
+        action: UndoAction,
+        result: Result<Option<UndoAction>, String>,
     },
     P2p(P2pEvent),
     NativeDrop(NativeDropEvent),
@@ -645,6 +655,7 @@ pub struct Workspace {
     pub conflict_queue: VecDeque<ConflictPrompt>,
     pub conflict_apply_to_all: bool,
     undo_history: UndoHistory,
+    undo_busy: bool,
     cut_paths: HashSet<PathBuf>,
     shell_worker: ShellWorker,
     thumbnails: ThumbnailCache,
@@ -963,6 +974,7 @@ impl Workspace {
             conflict_queue: VecDeque::new(),
             conflict_apply_to_all: false,
             undo_history: UndoHistory::default(),
+            undo_busy: false,
             cut_paths: HashSet::new(),
             shell_worker,
             thumbnails: ThumbnailCache::default(),
@@ -2523,7 +2535,10 @@ impl Workspace {
                     "Trash"
                 };
                 match result {
-                    Ok(()) => {
+                    Ok(records) => {
+                        if !permanent && !records.is_empty() {
+                            self.undo_history.push(UndoAction::Trash { items: records });
+                        }
                         if let Some(ref mut tree_arc) = self.disk_analyzer.tree {
                             let tree_mut = Arc::make_mut(tree_arc);
                             tree_mut.remove_subtree_soft(node_id);
@@ -2548,7 +2563,7 @@ impl Workspace {
                         let msg = if permanent {
                             format!("Permanently deleted \"{name}\"")
                         } else {
-                            format!("Moved \"{name}\" to {trash_dest}")
+                            format!("Moved \"{name}\" to {trash_dest} (Ctrl+Z to undo)")
                         };
                         self.show_toast(msg, ToastKind::Success, window, cx);
                     }
@@ -2562,6 +2577,99 @@ impl Workspace {
                     }
                 }
                 cx.notify();
+            }
+            BgEvent::TrashDeleteFinished {
+                side,
+                count,
+                result,
+            } => {
+                let trash_dest = if cfg!(target_os = "windows") {
+                    "Recycle Bin"
+                } else {
+                    "Trash"
+                };
+                match result {
+                    Ok(records) => {
+                        let undoable = !records.is_empty();
+                        if undoable {
+                            self.undo_history.push(UndoAction::Trash { items: records });
+                        }
+                        self.refresh_visible_panes(cx);
+                        let suffix = if undoable { " (Ctrl+Z to undo)" } else { "" };
+                        let msg = if count == 1 {
+                            format!("Moved item to {trash_dest}{suffix}")
+                        } else {
+                            format!("Moved {count} items to {trash_dest}{suffix}")
+                        };
+                        self.show_toast(msg, ToastKind::Success, window, cx);
+                    }
+                    Err(err) => {
+                        self.refresh_pane(side, window, cx);
+                        self.show_toast(err, ToastKind::Error, window, cx);
+                    }
+                }
+            }
+            BgEvent::UndoRedoFinished {
+                is_undo,
+                action,
+                result,
+            } => {
+                self.undo_busy = false;
+                let label = action.label();
+                match result {
+                    Ok(next_action) => {
+                        if is_undo {
+                            if let Some(redo_action) = next_action {
+                                self.undo_history.push_redo(redo_action);
+                            }
+                            if let Some(focus_path) = action.undo_focus_path()
+                                && let Some(parent) = focus_path.parent()
+                                && let Some(name) = focus_path
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().into_owned())
+                                && let Some(tab) = self.active_tab_mut()
+                            {
+                                let sides: &[PaneSide] = if tab.model.split_enabled {
+                                    &[PaneSide::Left, PaneSide::Right]
+                                } else {
+                                    &[PaneSide::Left]
+                                };
+                                for &side in sides {
+                                    let pane = tab.model.pane_mut(side);
+                                    if pane
+                                        .location
+                                        .as_local_path()
+                                        .is_some_and(|loc| loc == parent)
+                                    {
+                                        pane.pending_select_name = Some(name.clone());
+                                    }
+                                }
+                            }
+                            self.refresh_visible_panes(cx);
+                            self.show_toast(format!("Undid {label}"), ToastKind::Info, window, cx);
+                        } else {
+                            if let Some(undo_action) = next_action {
+                                self.undo_history.push_undo_preserve_redo(undo_action);
+                            }
+                            self.refresh_visible_panes(cx);
+                            self.show_toast(format!("Redid {label}"), ToastKind::Info, window, cx);
+                        }
+                    }
+                    Err(err) => {
+                        // Restore onto stack on recoverable errors (e.g. destination conflict)
+                        // while dropping dead Trash entries whose files were already purged.
+                        let permanently_gone = err.contains("no longer in the")
+                            || err.contains("no longer exist");
+                        if !permanently_gone {
+                            if is_undo {
+                                self.undo_history.push_undo_preserve_redo(action);
+                            } else {
+                                self.undo_history.push_redo(action);
+                            }
+                        }
+                        self.show_toast(err, ToastKind::Error, window, cx);
+                    }
+                }
             }
         }
     }
@@ -5254,22 +5362,56 @@ impl Workspace {
     }
 
     pub fn undo_last_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.undo_history.undo() {
-            Ok(msg) => {
-                self.refresh_visible_panes(cx);
-                self.show_toast(msg, ToastKind::Info, window, cx);
-            }
-            Err(err) => self.show_toast(err, ToastKind::Error, window, cx),
+        if self.undo_busy {
+            return;
+        }
+        let Some(action) = self.undo_history.pop_undo() else {
+            self.show_toast("Nothing to undo.", ToastKind::Error, window, cx);
+            return;
+        };
+        self.undo_busy = true;
+        let tx = self.bg_tx.clone();
+        // Run filesystem/Recycle Bin undo on a fresh OS thread so Win32 COM STA (`trash`)
+        // never collides with an MTA apartment on a reused Tokio worker thread.
+        if let Err(err) = std::thread::Builder::new()
+            .name("texplorer-undo".to_string())
+            .spawn(move || {
+                let result = action.execute_undo();
+                let _ = tx.unbounded_send(BgEvent::UndoRedoFinished {
+                    is_undo: true,
+                    action,
+                    result,
+                });
+            })
+        {
+            self.undo_busy = false;
+            self.show_toast(format!("Undo worker failed: {err}"), ToastKind::Error, window, cx);
         }
     }
 
     pub fn redo_last_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.undo_history.redo() {
-            Ok(msg) => {
-                self.refresh_visible_panes(cx);
-                self.show_toast(msg, ToastKind::Info, window, cx);
-            }
-            Err(err) => self.show_toast(err, ToastKind::Error, window, cx),
+        if self.undo_busy {
+            return;
+        }
+        let Some(action) = self.undo_history.pop_redo() else {
+            self.show_toast("Nothing to redo.", ToastKind::Error, window, cx);
+            return;
+        };
+        self.undo_busy = true;
+        let tx = self.bg_tx.clone();
+        if let Err(err) = std::thread::Builder::new()
+            .name("texplorer-redo".to_string())
+            .spawn(move || {
+                let result = action.execute_redo().map(Some);
+                let _ = tx.unbounded_send(BgEvent::UndoRedoFinished {
+                    is_undo: false,
+                    action,
+                    result,
+                });
+            })
+        {
+            self.undo_busy = false;
+            self.show_toast(format!("Redo worker failed: {err}"), ToastKind::Error, window, cx);
         }
     }
 
@@ -7588,32 +7730,41 @@ impl Workspace {
         }
     }
 
-    pub fn trash_selected(&mut self, side: PaneSide, _window: &mut Window, _cx: &mut Context<Self>) {
+    pub fn trash_selected(&mut self, side: PaneSide, _window: &mut Window, cx: &mut Context<Self>) {
         let paths = self.selected_local_paths(side);
         if paths.is_empty() {
             return;
         }
+        // Clear selection immediately so rapid Del presses never delete neighboring rows that shift up.
+        if let Some(tab) = self.active_tab_mut() {
+            let pane = tab.model.pane_mut(side);
+            pane.selection.clear();
+            pane.selected_bytes = 0;
+        }
+        self.sync_preview_for_selection(cx);
+        cx.notify();
+
         let count = paths.len();
         let tx = self.bg_tx.clone();
-        // Run COM IFileOperation (Recycle Bin) off the GPUI UI thread to prevent Win32 message re-entrancy.
-        tokio_runtime().spawn(async move {
-            let result = tokio::task::spawn_blocking(move || {
-                move_to_trash(&paths).map(|()| {
-                    let msg = if count == 1 {
-                        "Moved item to Recycle Bin".to_string()
-                    } else {
-                        format!("Moved {count} items to Recycle Bin")
-                    };
-                    Some(msg)
-                })
+        // Run COM IFileOperation (Recycle Bin) on a fresh OS thread to prevent Win32 message
+        // re-entrancy and avoid COM apartment conflicts on reused Tokio blocking threads.
+        if let Err(err) = std::thread::Builder::new()
+            .name("texplorer-trash-delete".to_string())
+            .spawn(move || {
+                let result = move_to_trash_tracked(&paths);
+                let _ = tx.unbounded_send(BgEvent::TrashDeleteFinished {
+                    side,
+                    count,
+                    result,
+                });
             })
-            .await
-            .unwrap_or_else(|e| Err(format!("Recycle Bin worker failed: {e}")));
-            let _ = tx.unbounded_send(BgEvent::ShellOpFinished {
-                result,
-                refresh_side: Some(side),
+        {
+            let _ = self.bg_tx.unbounded_send(BgEvent::TrashDeleteFinished {
+                side,
+                count,
+                result: Err(format!("Recycle Bin worker failed: {err}")),
             });
-        });
+        }
     }
 
     pub fn prompt_permanent_delete(&mut self, side: PaneSide, cx: &mut Context<Self>) {
@@ -7630,6 +7781,12 @@ impl Workspace {
         else {
             return;
         };
+        if let Some(tab) = self.active_tab_mut() {
+            let pane = tab.model.pane_mut(side);
+            pane.selection.clear();
+            pane.selected_bytes = 0;
+        }
+        self.sync_preview_for_selection(cx);
         cx.notify();
         let total = paths.len();
         let tx = self.bg_tx.clone();
@@ -11077,25 +11234,32 @@ impl Workspace {
         let path = confirm.path.clone();
         let name = confirm.name.clone();
         let permanent = confirm.permanent;
-        tokio_runtime().spawn(async move {
-            let path_for_op = path.clone();
-            let result = tokio::task::spawn_blocking(move || {
-                if permanent {
-                    delete_permanently_batch(&[path_for_op])
+        let path_for_op = path.clone();
+        if let Err(err) = std::thread::Builder::new()
+            .name("texplorer-disk-trash".to_string())
+            .spawn(move || {
+                let result = if permanent {
+                    delete_permanently_batch(&[path_for_op]).map(|()| Vec::new())
                 } else {
-                    move_to_trash(&[path_for_op])
-                }
+                    move_to_trash_tracked(&[path_for_op])
+                };
+                let _ = tx.unbounded_send(BgEvent::DiskTrashFinished {
+                    node_id,
+                    path,
+                    name,
+                    permanent,
+                    result,
+                });
             })
-            .await
-            .unwrap_or_else(|e| Err(format!("Delete worker panicked: {e}")));
-            let _ = tx.unbounded_send(BgEvent::DiskTrashFinished {
+        {
+            let _ = self.bg_tx.unbounded_send(BgEvent::DiskTrashFinished {
                 node_id,
-                path,
-                name,
+                path: confirm.path,
+                name: confirm.name,
                 permanent,
-                result,
+                result: Err(format!("Delete worker failed: {err}")),
             });
-        });
+        }
         cx.notify();
     }
 }
