@@ -280,12 +280,13 @@ mod linux_impl {
         let mut decoded = Vec::with_capacity(bytes.len());
         let mut i = 0;
         while i < bytes.len() {
-            if bytes[i] == b'%' && i + 2 < bytes.len() {
-                if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
-                    decoded.push((hi << 4) | lo);
-                    i += 3;
-                    continue;
-                }
+            if bytes[i] == b'%'
+                && i + 2 < bytes.len()
+                && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+            {
+                decoded.push((hi << 4) | lo);
+                i += 3;
+                continue;
             }
             decoded.push(bytes[i]);
             i += 1;
@@ -347,7 +348,7 @@ mod linux_impl {
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("{cmd} unavailable: {e}"))?;
         if let Some(mut stdin) = child.stdin.take() {
@@ -355,14 +356,15 @@ mod linux_impl {
                 .write_all(payload)
                 .map_err(|e| format!("Failed writing to {cmd}: {e}"))?;
         }
-        let out = child
-            .wait_with_output()
+        // Use `wait()` with null stdout/stderr so forked clipboard daemons (e.g. xclip -i)
+        // cannot hold a piped stderr handle open and block indefinitely.
+        let status = child
+            .wait()
             .map_err(|e| format!("Failed waiting for {cmd}: {e}"))?;
-        if out.status.success() {
+        if status.success() {
             Ok(())
         } else {
-            let err = String::from_utf8_lossy(&out.stderr);
-            Err(format!("{cmd} failed: {}", err.trim()))
+            Err(format!("{cmd} exited with status {status}"))
         }
     }
 
@@ -395,10 +397,10 @@ mod linux_impl {
         let payload = format_gnome_copied_files(paths, is_cut);
         let bytes = payload.as_bytes();
 
-        if is_wayland_session() {
-            if run_clipboard_write("wl-copy", &["--type", MIME_GNOME_COPIED_FILES], bytes).is_ok() {
-                return Ok(());
-            }
+        if is_wayland_session()
+            && run_clipboard_write("wl-copy", &["--type", MIME_GNOME_COPIED_FILES], bytes).is_ok()
+        {
+            return Ok(());
         }
 
         if run_clipboard_write(
@@ -420,35 +422,31 @@ mod linux_impl {
             if let Some(raw) = run_clipboard_read(
                 "wl-paste",
                 &["--no-newline", "--type", MIME_GNOME_COPIED_FILES],
-            ) {
-                if let Some(files) = parse_gnome_copied_files(&raw) {
-                    return Ok(Some(files));
-                }
+            ) && let Some(files) = parse_gnome_copied_files(&raw)
+            {
+                return Ok(Some(files));
             }
             if let Some(raw) =
                 run_clipboard_read("wl-paste", &["--no-newline", "--type", MIME_URI_LIST])
+                && let Some(files) = parse_uri_list(&raw)
             {
-                if let Some(files) = parse_uri_list(&raw) {
-                    return Ok(Some(files));
-                }
+                return Ok(Some(files));
             }
         }
 
         if let Some(raw) = run_clipboard_read(
             "xclip",
             &["-selection", "clipboard", "-t", MIME_GNOME_COPIED_FILES, "-o"],
-        ) {
-            if let Some(files) = parse_gnome_copied_files(&raw) {
-                return Ok(Some(files));
-            }
+        ) && let Some(files) = parse_gnome_copied_files(&raw)
+        {
+            return Ok(Some(files));
         }
         if let Some(raw) = run_clipboard_read(
             "xclip",
             &["-selection", "clipboard", "-t", MIME_URI_LIST, "-o"],
-        ) {
-            if let Some(files) = parse_uri_list(&raw) {
-                return Ok(Some(files));
-            }
+        ) && let Some(files) = parse_uri_list(&raw)
+        {
+            return Ok(Some(files));
         }
 
         if let Ok(guard) = fallback_store().lock() {
