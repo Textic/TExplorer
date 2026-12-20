@@ -20,6 +20,7 @@ use texplorer_ops::{BulkRenamePreviewRow, BulkRenameSpec, RenameCasing};
 use crate::theme::{RADIUS_CONTROL, RADIUS_ROW, full_hit_input, soft_tint, solid};
 use crate::ui::motion::{animate_backdrop, animate_modal_card};
 use crate::ui::workspace::Workspace;
+use crate::i18n::tr;
 
 /// Interactive state for the `Ctrl+Shift+R` Bulk Rename modal.
 pub struct BulkRenameState {
@@ -191,7 +192,7 @@ pub fn render_bulk_rename_modal(
                                             div()
                                                 .text_size(px(12.))
                                                 .text_color(solid(p.text_muted))
-                                                .child("Options"),
+                                                .child(tr("bulk_rename.options")),
                                         )
                                         .child(
                                             h_flex()
@@ -238,7 +239,7 @@ pub fn render_bulk_rename_modal(
                                             div()
                                                 .text_size(px(12.))
                                                 .text_color(solid(p.text_muted))
-                                                .child("Extension"),
+                                                .child(tr("bulk_rename.extension")),
                                         )
                                         .child(
                                             div()
@@ -270,7 +271,7 @@ pub fn render_bulk_rename_modal(
                                         .text_size(px(13.))
                                         .font_medium()
                                         .text_color(solid(p.text_secondary))
-                                        .child("Casing:"),
+                                        .child(tr("bulk_rename.casing")),
                                 )
                                 .child(h_flex().flex_wrap().gap_1().children(
                                     RenameCasing::ALL.into_iter().map(|casing| {
@@ -307,7 +308,7 @@ pub fn render_bulk_rename_modal(
                                 .text_size(px(13.))
                                 .font_semibold()
                                 .text_color(solid(p.text_secondary))
-                                .child("Original Name"),
+                                .child(tr("bulk_rename.original_name")),
                         )
                         .child(div().w(px(18.)))
                         .child(
@@ -317,7 +318,7 @@ pub fn render_bulk_rename_modal(
                                 .text_size(px(13.))
                                 .font_semibold()
                                 .text_color(solid(p.text_secondary))
-                                .child("New Name Preview"),
+                                .child(tr("bulk_rename.new_name_preview")),
                         ),
                 )
                 // Virtualized preview rows
@@ -374,7 +375,7 @@ pub fn render_bulk_rename_modal(
                                 .child(
                                     Button::new("br-cancel")
                                         .with_size(Size::Small)
-                                        .label("Cancel")
+                                        .label(tr("bulk_rename.cancel"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.close_bulk_rename(window, cx);
                                         })),
