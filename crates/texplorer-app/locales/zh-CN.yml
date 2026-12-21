@@ -381,6 +381,13 @@ settings:
   shortcuts_reserved_badge: "保留"
   shortcuts_no_match: "没有匹配筛选条件的快捷键。"
   shortcuts_unassigned: "未分配"
+  date_format: "日期格式"
+  date_format_desc: "选择文件时间戳的显示格式（24 小时制）。"
+  date_format_auto_desc: "跟随当前区域设置（当前为 %{resolved}）。"
+  date_format_auto: "自动"
+  date_format_iso: "ISO (YYYY-MM-DD)"
+  date_format_dmy: "DD/MM/YYYY"
+  date_format_mdy: "MM/DD/YYYY"
 
 modal:
   new_folder_title: "新建文件夹"

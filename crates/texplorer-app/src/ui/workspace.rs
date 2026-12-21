@@ -30,7 +30,7 @@ use texplorer_core::{
     CustomScript, DetailsDisplayRow, FileEntry, FileKind, FolderSortStore, GroupBy, IconStyle,
     KnownFolder, KnownFolderKind, Location, NetworkConnection, NetworkProtocol, PaneSide,
     ParsedNetworkUri, QuickAccessItem, SavedPaneState, SavedTabState, SearchScope, ShortcutAction,
-    ShortcutPreset, SidebarSection, SizeUnit, SortColumn, SortSpec, SshAuthMode, TabModel,
+    ShortcutPreset, SidebarSection, SizeUnit, DateFormat, SortColumn, SortSpec, SshAuthMode, TabModel,
     ThemePreset, ViewMode, VolumeInfo, WindowBackdrop, WindowGeometry, format_shortcut_display,
     join_remote_path, location_sort_key, normalize_live_keystroke, normalize_remote_path,
     normalize_smb_share_path, parse_network_uri, smb_path_matches_share, smb_server_host,
@@ -8325,6 +8325,12 @@ impl Workspace {
 
     pub fn set_size_unit(&mut self, unit: SizeUnit, cx: &mut Context<Self>) {
         self.settings.size_unit = unit;
+        let _ = self.settings.save();
+        cx.notify();
+    }
+
+    pub fn set_date_format(&mut self, fmt: DateFormat, cx: &mut Context<Self>) {
+        self.settings.date_format = fmt;
         let _ = self.settings.save();
         cx.notify();
     }

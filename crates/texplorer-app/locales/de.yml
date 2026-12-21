@@ -381,6 +381,13 @@ settings:
   shortcuts_reserved_badge: "Reserviert"
   shortcuts_no_match: "Keine Tastenkürzel entsprechen dem Filter."
   shortcuts_unassigned: "Nicht zugewiesen"
+  date_format: "Datumsformat"
+  date_format_desc: "Wähle das Anzeigeformat für Zeitstempel von Dateien (24h)."
+  date_format_auto_desc: "Folgt dem aktiven Gebietsschema (aktuell %{resolved})."
+  date_format_auto: "Automatisch"
+  date_format_iso: "ISO (JJJJ-MM-TT)"
+  date_format_dmy: "TT/MM/JJJJ"
+  date_format_mdy: "MM/TT/JJJJ"
 
 modal:
   new_folder_title: "Neuer Ordner"

@@ -964,7 +964,8 @@ pub fn render_trash_view(
                     let name: SharedString = item.name.clone().into();
                     let orig_dir: SharedString =
                         item.original_parent.to_string_lossy().into_owned().into();
-                    let deleted: SharedString = format_timestamp(item.deleted_secs).into();
+                    let deleted: SharedString =
+                        format_timestamp(item.deleted_secs, ws.settings.date_format).into();
                     let restore_id = item.id.clone();
                     let restore_name = item.name.clone();
                     let purge_id = item.id.clone();
@@ -1430,6 +1431,7 @@ fn render_details_rows(
 ) -> Vec<gpui_kit::AnyElement> {
     let p = ws.palette();
     let unit = ws.settings.size_unit;
+    let date_format = ws.settings.date_format;
     let (col_name_w, col_mod_w, col_type_w, col_size_w) = ws.details_column_widths();
     let pane_w = ws.measured_pane_width(side);
     let layout =
@@ -1525,7 +1527,7 @@ fn render_details_rows(
             let is_cut = local_path.as_ref().is_some_and(|path| ws.is_path_cut(path));
             let is_dir = entry.is_dir();
             let name: SharedString = entry.name.clone().into();
-            let modified: SharedString = format_timestamp(entry.modified_secs).into();
+            let modified: SharedString = format_timestamp(entry.modified_secs, date_format).into();
             let type_label: SharedString = entry.type_label.clone().into();
             let size_label: SharedString = match entry.size {
                 Some(bytes) => format_size(bytes, unit).into(),
