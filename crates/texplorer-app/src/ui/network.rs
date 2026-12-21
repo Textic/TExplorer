@@ -394,7 +394,7 @@ pub fn render_network_connect_modal(
                                                 .text_xs()
                                                 .font_medium()
                                                 .text_color(solid(p.text_primary))
-                                                .child("Auto-connect"),
+                                                .child(i18n::tr("network.auto_connect")),
                                         )
                                         .child(
                                             div()
@@ -465,7 +465,7 @@ pub fn render_network_connect_modal(
                                                 .text_xs()
                                                 .font_medium()
                                                 .text_color(solid(p.text_primary))
-                                                .child("Save password"),
+                                                .child(i18n::tr("network.save_password")),
                                         )
                                         .child(
                                             div()
@@ -545,7 +545,7 @@ pub fn render_network_connect_modal(
                                         Button::new("net-pick-key")
                                             .with_size(Size::Small)
                                             .icon(LucideIcon::FolderOpen)
-                                            .label("Select Key")
+                                            .label(i18n::tr("network.select_key"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.network_pick_ssh_key_file(cx);
                                             })),
@@ -586,13 +586,13 @@ pub fn render_network_connect_modal(
                                                     .text_xs()
                                                     .font_medium()
                                                     .text_color(solid(p.text_primary))
-                                                    .child("Elevate with sudo (root SFTP)"),
+                                                    .child(i18n::tr("network.sudo_elevate")),
                                             )
                                             .child(
                                                 div()
                                                     .text_size(px(11.5))
                                                     .text_color(solid(p.text_muted))
-                                                    .child("Access /root, /etc, and protected folders via sudo sftp-server."),
+                                                    .child(i18n::tr("network.sudo_elevate_desc")),
                                             ),
                                     )
                                     .child(
@@ -685,7 +685,7 @@ pub fn render_network_connect_modal(
                                 .child(
                                     Button::new("net-btn-cancel")
                                         .with_size(Size::Small)
-                                        .label("Cancel")
+                                        .label(i18n::tr("common.cancel"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.close_modal(cx);
                                         })),
@@ -695,7 +695,7 @@ pub fn render_network_connect_modal(
                                         .with_size(Size::Small)
                                         .primary()
                                         .disabled(form.busy)
-                                        .label("Save & Connect")
+                                        .label(i18n::tr("network.save_and_connect"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.save_and_connect_network_modal(window, cx);
                                         })),
@@ -759,7 +759,7 @@ pub fn render_p2p_modal(
                                 .text_sm()
                                 .font_semibold()
                                 .text_color(solid(p.text_primary))
-                                .child("P2P File Transfer"),
+                                .child(i18n::tr("p2p.title")),
                         )
                         .child(
                             div()
@@ -771,7 +771,7 @@ pub fn render_p2p_modal(
                                 .border_color(solid(p.border_subtle))
                                 .text_size(px(11.))
                                 .text_color(solid(p.text_muted))
-                                .child("End-to-End Encrypted • LAN & Internet"),
+                                .child(i18n::tr("p2p.e2ee_subtitle")),
                         ),
                 )
                 .child(
@@ -896,7 +896,7 @@ pub fn render_p2p_modal(
                                             Button::new("p2p-pick-files")
                                                 .with_size(Size::XSmall)
                                                 .icon(LucideIcon::FilePlus)
-                                                .label("Select Files")
+                                                .label(i18n::tr("p2p.select_files"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.p2p_pick_send_files(cx);
                                                 })),
@@ -905,7 +905,7 @@ pub fn render_p2p_modal(
                                             Button::new("p2p-pick-folder")
                                                 .with_size(Size::XSmall)
                                                 .icon(LucideIcon::FolderOpen)
-                                                .label("Select Folder")
+                                                .label(i18n::tr("p2p.select_folder"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.p2p_pick_send_folder(cx);
                                                 })),
@@ -917,7 +917,7 @@ pub fn render_p2p_modal(
                                 div()
                                     .text_xs()
                                     .text_color(solid(p.text_muted))
-                                    .child("Choose files or a folder to send, or right-click any item in a pane → \"Send via P2P...\"."),
+                                    .child(i18n::tr("p2p.empty_hint")),
                             )
                         })
                         .when(!modal.selected_paths.is_empty(), |el| {
@@ -968,7 +968,7 @@ pub fn render_p2p_modal(
                                                 .text_xs()
                                                 .font_semibold()
                                                 .text_color(solid(p.text_primary))
-                                                .child("Share via Encrypted Code (Internet & LAN)"),
+                                                .child(i18n::tr("p2p.share_via_code")),
                                         )
                                         .when(share_active, |el| {
                                             el.child(
@@ -1014,7 +1014,7 @@ pub fn render_p2p_modal(
                                             .with_size(Size::XSmall)
                                             .custom(stop_style)
                                             .icon(LucideIcon::X)
-                                            .label("Stop Sharing")
+                                            .label(i18n::tr("p2p.stop_sharing"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.stop_active_p2p_share(cx);
                                             })),
@@ -1072,7 +1072,7 @@ pub fn render_p2p_modal(
                                                 .with_size(Size::XSmall)
                                                 .primary()
                                                 .icon(LucideIcon::Copy)
-                                                .label("Copy Code")
+                                                .label(i18n::tr("p2p.copy_code"))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.copy_text_to_clipboard(
                                                         &code_copy,
@@ -1093,7 +1093,7 @@ pub fn render_p2p_modal(
                                         .flex_1()
                                         .text_size(px(12.))
                                         .text_color(solid(p.text_muted))
-                                        .child("Generates a private one-time code that traverses NAT/CGNAT securely."),
+                                        .child(i18n::tr("p2p.code_hint")),
                                 )
                                 .child(
                                     Button::new("p2p-gen-code")
@@ -1134,7 +1134,7 @@ pub fn render_p2p_modal(
                                         .text_xs()
                                         .font_semibold()
                                         .text_color(solid(p.text_primary))
-                                        .child("Nearby Peers (Local Network)"),
+                                        .child(i18n::tr("p2p.nearby_peers")),
                                 )
                                 .child(
                                     div()
@@ -1147,7 +1147,7 @@ pub fn render_p2p_modal(
                             div()
                                 .text_size(px(12.))
                                 .text_color(solid(p.text_muted))
-                                .child("Scanning LAN for other PCs running TExplorer...")
+                                .child(i18n::tr("p2p.scanning_lan"))
                                 .into_any_element()
                         } else {
                             v_flex()
@@ -1192,7 +1192,7 @@ pub fn render_p2p_modal(
                                                 .with_size(Size::XSmall)
                                                 .primary()
                                                 .disabled(disabled)
-                                                .label("Send")
+                                                .label(i18n::tr("p2p.send"))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.send_p2p_to_peer(peer_send.clone(), cx);
                                                 })),
@@ -1286,7 +1286,7 @@ pub fn render_p2p_modal(
                                     div()
                                         .text_size(px(11.5))
                                         .text_color(solid(p.text_muted))
-                                        .child("Save destination"),
+                                        .child(i18n::tr("p2p.save_destination")),
                                 )
                                 .child(
                                     div()
@@ -1300,7 +1300,7 @@ pub fn render_p2p_modal(
                             Button::new("p2p-pick-dest")
                                 .with_size(Size::XSmall)
                                 .icon(LucideIcon::FolderOpen)
-                                .label("Choose Folder")
+                                .label(i18n::tr("p2p.choose_folder"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.p2p_pick_dest_folder(cx);
                                 })),
@@ -1325,7 +1325,7 @@ pub fn render_p2p_modal(
                         .child(
                             Button::new("p2p-recv-cancel")
                                 .with_size(Size::Small)
-                                .label("Close")
+                                .label(i18n::tr("common.close"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.close_modal(cx);
                                 })),
@@ -1336,7 +1336,7 @@ pub fn render_p2p_modal(
                                 .primary()
                                 .disabled(decode_ticket(&modal.ticket_text).is_err())
                                 .icon(LucideIcon::Download)
-                                .label("Accept & Download")
+                                .label(i18n::tr("p2p.accept_download"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.start_p2p_receive_from_modal(cx);
                                 })),
@@ -1623,7 +1623,7 @@ fn render_incoming_offer_card(
                 .child(
                     Button::new(("p2p-decline", idx))
                         .with_size(Size::XSmall)
-                        .label("Decline")
+                        .label(i18n::tr("p2p.decline"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.respond_incoming_p2p(decline_id, false, window, cx);
                         })),
@@ -1633,7 +1633,7 @@ fn render_incoming_offer_card(
                         .with_size(Size::XSmall)
                         .primary()
                         .icon(LucideIcon::Download)
-                        .label("Accept")
+                        .label(i18n::tr("p2p.accept"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.respond_incoming_p2p(accept_id, true, window, cx);
                         })),

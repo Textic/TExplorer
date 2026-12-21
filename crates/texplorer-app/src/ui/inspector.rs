@@ -120,12 +120,16 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                 let (icon, icon_hex) = file_kind_visual(entry.kind, p);
                 let sys_icon = ws.get_or_request_entry_icon(&entry, 48);
                 let name: SharedString = entry.name.clone().into();
-                let type_label: SharedString = entry.type_label.clone().into();
+                let type_label: SharedString = if entry.type_label == "File Folder" {
+                    tr("inspector.file_folder").into()
+                } else {
+                    entry.type_label.clone().into()
+                };
                 let path_str: SharedString = entry.location.display_path().into();
                 let size_str: SharedString = entry
                     .size
                     .map(|b| format_size(b, unit))
-                    .unwrap_or_else(|| "Folder".to_string())
+                    .unwrap_or_else(|| tr("inspector.folder").to_string())
                     .into();
                 let modified_str: SharedString = format_timestamp(entry.modified_secs).into();
                 let created_str: SharedString = format_timestamp(entry.created_secs).into();
@@ -160,27 +164,27 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                     render_icon_box(sys_icon, icon, icon_hex).into_any_element()
                 };
 
-                let mut attr_badges: Vec<&'static str> = Vec::new();
+                let mut attr_badges: Vec<SharedString> = Vec::new();
                 if entry.flags.contains(EntryFlags::IS_ARCHIVE) {
-                    attr_badges.push("Inside Archive");
+                    attr_badges.push(tr("inspector.attr_inside_archive").into());
                 }
                 if entry.flags.contains(EntryFlags::IS_READONLY) {
-                    attr_badges.push("Read-Only");
+                    attr_badges.push(tr("inspector.attr_readonly").into());
                 }
                 if entry.flags.contains(EntryFlags::IS_HIDDEN) {
-                    attr_badges.push("Hidden");
+                    attr_badges.push(tr("inspector.attr_hidden").into());
                 }
                 if entry.flags.contains(EntryFlags::IS_SYSTEM) {
-                    attr_badges.push("System");
+                    attr_badges.push(tr("inspector.attr_system").into());
                 }
                 if entry.flags.contains(EntryFlags::IS_SYMLINK) {
-                    attr_badges.push("Symlink");
+                    attr_badges.push(tr("inspector.attr_symlink").into());
                 }
                 if entry.flags.contains(EntryFlags::IS_COMPRESSED) {
-                    attr_badges.push("NTFS Compressed");
+                    attr_badges.push(tr("inspector.attr_compressed").into());
                 }
                 if entry.flags.contains(EntryFlags::IS_CLOUD_ONLY) {
-                    attr_badges.push("Cloud Placeholder");
+                    attr_badges.push(tr("inspector.attr_cloud_only").into());
                 }
 
                 let open_loc = entry.location.clone();
@@ -235,9 +239,9 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                                     .text_color(solid(p.text_muted))
                                     .child(if sel_count > 1 {
                                         SharedString::from(format!(
-                                            "{} (+{} more selected)",
+                                            "{} {}",
                                             type_label,
-                                            sel_count - 1
+                                            rust_i18n::t!("inspector.more_selected", count = sel_count - 1)
                                         ))
                                     } else {
                                         type_label
@@ -253,9 +257,9 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                             .border_1()
                             .border_color(solid(p.border_subtle))
                             .overflow_hidden()
-                            .child(meta_row("Size", size_str, p))
-                            .child(meta_row("Modified", modified_str, p))
-                            .child(meta_row("Created", created_str, p))
+                            .child(meta_row(tr("inspector.size"), size_str, p))
+                            .child(meta_row(tr("inspector.modified"), modified_str, p))
+                            .child(meta_row(tr("inspector.created"), created_str, p))
                             .child(
                                 v_flex()
                                     .p_2p5()
@@ -328,7 +332,11 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                                     Button::new("insp-open")
                                         .with_size(Size::Small)
                                         .primary()
-                                        .label(if is_dir { "Open Folder" } else { "Open File" })
+                                        .label(if is_dir {
+                                            tr("inspector.open_folder")
+                                        } else {
+                                            tr("inspector.open_file")
+                                        })
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.open_location_or_file(
                                                 open_loc.clone(),
@@ -948,7 +956,7 @@ fn render_icon_box(
     }
 }
 
-fn meta_row(label: &'static str, value: SharedString, p: Palette) -> impl IntoElement {
+fn meta_row(label: impl Into<SharedString>, value: SharedString, p: Palette) -> impl IntoElement {
     h_flex()
         .w_full()
         .px_2p5()
@@ -962,7 +970,7 @@ fn meta_row(label: &'static str, value: SharedString, p: Palette) -> impl IntoEl
             div()
                 .text_size(px(13.))
                 .text_color(solid(p.text_muted))
-                .child(label),
+                .child(label.into()),
         )
         .child(
             div()

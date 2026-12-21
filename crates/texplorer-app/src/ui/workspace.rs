@@ -798,7 +798,7 @@ impl Workspace {
                         .clone()
                         .unwrap_or_else(|| "untitled".to_string());
                     let input = cx.new(|cx| {
-                        let mut st = InputState::new(window, cx).placeholder("File name...");
+                        let mut st = InputState::new(window, cx).placeholder(i18n::tr("input.file_name_placeholder"));
                         st.set_value(initial_name, window, cx);
                         st
                     });
@@ -824,7 +824,7 @@ impl Workspace {
         let initial_window_geom = initial_session.as_ref().and_then(|s| s.window);
 
         let hash_verify_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Paste expected SHA-256 or MD5 to verify...")
+            InputState::new(window, cx).placeholder(i18n::tr("input.hash_verify_placeholder"))
         });
         let hash_verify_sub = cx.subscribe_in(
             &hash_verify_input,
@@ -838,7 +838,7 @@ impl Workspace {
         );
 
         let shortcuts_filter_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Filter shortcuts by name, action, or key...")
+            InputState::new(window, cx).placeholder(i18n::tr("input.filter_shortcuts_placeholder"))
         });
         let shortcuts_filter_sub = cx.subscribe_in(
             &shortcuts_filter_input,
@@ -1370,11 +1370,11 @@ impl Workspace {
     ) -> PaneUiState {
         let initial_path = initial_location.display_path();
         let address_input = cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder("Enter path or Home...");
+            let mut state = InputState::new(window, cx).placeholder(i18n::tr("nav.address_placeholder"));
             state.set_value(initial_path, window, cx);
             state
         });
-        let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter..."));
+        let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder(i18n::tr("nav.filter_placeholder")));
 
         let sub_addr = cx.subscribe_in(
             &address_input,
@@ -6383,7 +6383,7 @@ impl Workspace {
 
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Search files... (ext:rs;toml, size:>10mb, dir:, !target, /regex/)")
+                .placeholder(i18n::tr("input.global_search_placeholder"))
         });
         input.update(cx, |s, cx| s.focus(window, cx));
 
@@ -6764,14 +6764,14 @@ impl Workspace {
         self.command_palette_subs.clear();
 
         let find_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Text or regex pattern..."));
+            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::tr("input.bulk_pattern_placeholder")));
         let replace_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Replacement ($1, $2 for regex)...")
+            InputState::new(window, cx).placeholder(i18n::tr("input.bulk_replace_placeholder"))
         });
         let template_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Optional: e.g. photo_{n:03}_{name}")
+            InputState::new(window, cx).placeholder(i18n::tr("input.bulk_template_placeholder"))
         });
-        let ext_input = cx.new(|cx| InputState::new(window, cx).placeholder("Keep original"));
+        let ext_input = cx.new(|cx| InputState::new(window, cx).placeholder(i18n::tr("input.keep_original_placeholder")));
         find_input.update(cx, |s, cx| s.focus(window, cx));
 
         let mut subs = Vec::with_capacity(4);
@@ -6922,7 +6922,7 @@ impl Workspace {
 
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Type a command... (search, rename, hash, lock, zip, theme, split)")
+                .placeholder(i18n::tr("modal.command_palette_placeholder"))
         });
         input.update(cx, |s, cx| s.focus(window, cx));
 
@@ -8953,7 +8953,7 @@ impl Workspace {
             )
         };
 
-        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Home NAS or Prod VPS"));
+        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder(i18n::tr("input.network_name_placeholder")));
         let host_placeholder = match protocol {
             NetworkProtocol::Smb => r"\\192.168.1.50\Shared",
             NetworkProtocol::WebDav => "https://cloud.example.com/dav",
@@ -8965,16 +8965,16 @@ impl Workspace {
         let username_input = cx.new(|cx| InputState::new(window, cx).placeholder("root / admin"));
         let password_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Password")
+                .placeholder(i18n::tr("input.password_placeholder"))
                 .masked(true)
         });
         let sudo_password_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Leave empty if server has NOPASSWD sudo")
+                .placeholder(i18n::tr("input.sudo_password_placeholder"))
                 .masked(true)
         });
         let key_path_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Auto-detected from system ~/.ssh")
+            InputState::new(window, cx).placeholder(i18n::tr("input.ssh_key_placeholder"))
         });
 
         let focus_password = editing_id.is_some() && !save_password && !init_host.is_empty();
@@ -10062,7 +10062,7 @@ impl Workspace {
 
         let dest_dir = self.default_p2p_dest_dir();
         let ticket_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Paste texp1-... share code here"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::tr("input.p2p_code_placeholder")));
         let sub = cx.subscribe_in(
             &ticket_input,
             window,
@@ -11996,7 +11996,7 @@ impl Render for Workspace {
                                 .child(
                                     Button::new("picker-cancel")
                                         .with_size(Size::Small)
-                                        .label("Cancel")
+                                        .label(i18n::tr("common.cancel"))
                                         .on_click(cx.listener(|this, _, _, _| {
                                             this.cancel_file_picker();
                                         })),

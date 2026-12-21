@@ -1,3 +1,4 @@
+use crate::i18n;
 use gpui_kit::{
     Context, Entity, KeyDownEvent, MouseButton, MouseDownEvent, SharedString, Window,
     assets::IconName as LucideIcon,
@@ -732,7 +733,7 @@ pub fn render_command_palette_modal(
                                     .text_center()
                                     .text_xs()
                                     .text_color(solid(p.text_muted))
-                                    .child("No matching commands"),
+                                    .child(i18n::tr("modal.no_matching_commands")),
                             )
                         })
                         .children(items.into_iter().enumerate().map(|(idx, item)| {

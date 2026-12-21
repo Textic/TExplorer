@@ -464,7 +464,7 @@ fn render_open_with_card(
                         .text_sm()
                         .font_semibold()
                         .text_color(solid(p.text_primary))
-                        .child("Open With"),
+                        .child(i18n::tr("modal.open_with_title")),
                 )
                 .child(
                     Button::new("open-with-close")
@@ -501,7 +501,7 @@ fn render_open_with_card(
                             .p_4()
                             .text_xs()
                             .text_color(solid(p.text_muted))
-                            .child("No installed .desktop applications found."),
+                            .child(i18n::tr("modal.no_desktop_apps")),
                     )
                 })
                 .children(apps.iter().enumerate().map(|(i, app)| {
@@ -574,7 +574,7 @@ fn render_open_with_card(
                     Button::new("open-with-default")
                         .with_size(Size::Small)
                         .ghost()
-                        .label("System Default")
+                        .label(i18n::tr("modal.system_default"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.close_modal(cx);
                             this.open_item_local(fallback_path.clone());
@@ -583,7 +583,7 @@ fn render_open_with_card(
                 .child(
                     Button::new("open-with-cancel")
                         .with_size(Size::Small)
-                        .label("Cancel")
+                        .label(i18n::tr("common.cancel"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.close_modal(cx);
                         })),
@@ -637,7 +637,7 @@ fn render_delete_confirm_card(
                         .text_sm()
                         .font_semibold()
                         .text_color(solid(p.status_error))
-                        .child("Delete Permanently"),
+                        .child(i18n::tr("modal.confirm_delete_title")),
                 ),
         )
         .child(
@@ -657,7 +657,7 @@ fn render_delete_confirm_card(
                         .child(
                             Button::new("confirm-del-cancel")
                                 .with_size(Size::Small)
-                                .label("Cancel")
+                                .label(i18n::tr("common.cancel"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.close_modal(cx);
                                 })),
@@ -666,7 +666,7 @@ fn render_delete_confirm_card(
                             Button::new("confirm-del-ok")
                                 .with_size(Size::Small)
                                 .danger()
-                                .label("Delete Forever")
+                                .label(i18n::tr("modal.delete_forever"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.confirm_permanent_delete(window, cx);
                                 })),
@@ -811,13 +811,16 @@ fn render_settings_card(
     let svc_not_installed = svc_state == IndexServiceInstallState::NotInstalled;
 
     let theme_subtitle: SharedString = if ws.settings.theme == ThemePreset::FilesSystem {
-        let mode_label = if ws.system_is_dark { "Dark" } else { "Light" };
-        format!(
-            "Follows OS system mode using the Files palette (currently {mode_label})."
-        )
-        .into()
+        let mode_label = if ws.system_is_dark {
+            i18n::tr("settings.theme_mode_dark")
+        } else {
+            i18n::tr("settings.theme_mode_light")
+        };
+        rust_i18n::t!("settings.theme_files_system_desc", mode = mode_label)
+            .to_string()
+            .into()
     } else {
-        "Files palettes appear first, followed by Obsidian Dark.".into()
+        i18n::tr("settings.theme_files_order_desc").into()
     };
 
     let update_busy = ws.update_state.is_busy();
@@ -895,19 +898,28 @@ fn render_settings_card(
         texplorer_core::AppSettings::config_path().to_string_lossy().into_owned().into();
     let custom_color_count = ws.effective_colors.active_count();
     let config_status_note: SharedString = if let Some(ref err) = ws.config_error {
-        format!("Config warning: {err}").into()
+        rust_i18n::t!("settings.config_warning", err = err)
+            .to_string()
+            .into()
     } else if let Some(ref name) = ws.active_theme_name {
-        format!(
-            "Live-reloaded TOML · Active theme file: {name} ({custom_color_count} color overrides)"
+        rust_i18n::t!(
+            "settings.config_live_reloaded_theme",
+            name = name,
+            count = custom_color_count
         )
+        .to_string()
         .into()
     } else if custom_color_count > 0 {
-        format!(
-            "Live-reloaded TOML · {custom_color_count} custom [colors] override(s) active"
+        rust_i18n::t!(
+            "settings.config_live_reloaded_overrides",
+            count = custom_color_count
         )
+        .to_string()
         .into()
     } else {
-        format!("Live-reloaded TOML · {config_path_display}").into()
+        rust_i18n::t!("settings.config_live_reloaded", path = config_path_display)
+            .to_string()
+            .into()
     };
 
     let appearance_section = v_flex()
@@ -970,7 +982,7 @@ fn render_settings_card(
                                             Button::new("settings-clear-custom-colors")
                                                 .with_size(Size::XSmall)
                                                 .ghost()
-                                                .label("Reset Custom Colors")
+                                                .label(i18n::tr("settings.reset_custom_colors"))
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.clear_custom_color_overrides(window, cx);
                                                 })),
@@ -1024,9 +1036,12 @@ fn render_settings_card(
                                         85 | 90 | 100 | 110 | 125 | 140
                                     ),
                                     |el| {
-                                        let custom_lbl: SharedString =
-                                            format!("Custom ({}%)", ws.settings.ui_scale_pct)
-                                                .into();
+                                        let custom_lbl: SharedString = rust_i18n::t!(
+                                            "settings.custom_pct",
+                                            pct = ws.settings.ui_scale_pct
+                                        )
+                                        .to_string()
+                                        .into();
                                         el.child(
                                             div()
                                                 .px_2p5()
@@ -1061,10 +1076,10 @@ fn render_settings_card(
                                 .gap_1p5()
                                 .children(
                                     [
-                                        (92u16, "Small (92px)"),
-                                        (116, "Default (116px)"),
-                                        (144, "Large (144px)"),
-                                        (168, "XL (168px)"),
+                                        (92u16, rust_i18n::t!("settings.grid_size_small", px = 92)),
+                                        (116, rust_i18n::t!("settings.grid_size_default", px = 116)),
+                                        (144, rust_i18n::t!("settings.grid_size_large", px = 144)),
+                                        (168, rust_i18n::t!("settings.grid_size_xl", px = 168)),
                                     ]
                                     .into_iter()
                                     .map(|(px_size, label)| {
@@ -1072,7 +1087,7 @@ fn render_settings_card(
                                             format!("grid-size-{px_size}").into();
                                         choice_pill(
                                             id,
-                                            label,
+                                            label.to_string(),
                                             ws.settings.grid_item_size == px_size,
                                             p,
                                             cx.listener(move |this, _, _, cx| {
@@ -1084,9 +1099,12 @@ fn render_settings_card(
                                 .when(
                                     !matches!(ws.settings.grid_item_size, 92 | 116 | 144 | 168),
                                     |el| {
-                                        let custom_lbl: SharedString =
-                                            format!("Custom ({}px)", ws.settings.grid_item_size)
-                                                .into();
+                                        let custom_lbl: SharedString = rust_i18n::t!(
+                                            "settings.custom_px",
+                                            px = ws.settings.grid_item_size
+                                        )
+                                        .to_string()
+                                        .into();
                                         el.child(
                                             div()
                                                 .px_2p5()
@@ -1481,24 +1499,24 @@ fn render_settings_card(
                         .border_b_1()
                         .border_color(solid(p.border_subtle))
                         .child(setting_label(
-                            "File & Folder Icons",
+                            i18n::tr("settings.icon_style"),
                             match ws.settings.icon_style {
                                 IconStyle::SystemFiles => {
                                     if is_windows {
-                                        "System icons for files while keeping TExplorer vector folders."
+                                        i18n::tr("settings.icon_system_files_desc_win")
                                     } else {
-                                        "Freedesktop icon theme for files (configure icon_theme in config.toml) with vector folders."
+                                        i18n::tr("settings.icon_system_files_desc_unix")
                                     }
                                 }
                                 IconStyle::SystemAll => {
                                     if is_windows {
-                                        "Native Windows icons for both files and folders."
+                                        i18n::tr("settings.icon_system_all_desc_win")
                                     } else {
-                                        "Freedesktop icon theme for both files and folders (Papirus, Adwaita, Breeze, etc.)."
+                                        i18n::tr("settings.icon_system_all_desc_unix")
                                     }
                                 }
                                 IconStyle::Minimal => {
-                                    "Built-in minimalist vector icons for all files and folders."
+                                    i18n::tr("settings.icon_minimal_desc")
                                 }
                             },
                             p,
@@ -1509,7 +1527,7 @@ fn render_settings_card(
                                 .gap_1p5()
                                 .child(choice_pill(
                                     "icon-style-sys-files",
-                                    "System Files",
+                                    i18n::tr("settings.icon_system_files"),
                                     ws.settings.icon_style == IconStyle::SystemFiles,
                                     p,
                                     cx.listener(|this, _, _, cx| {
@@ -1519,9 +1537,9 @@ fn render_settings_card(
                                 .child(choice_pill(
                                     "icon-style-sys-all",
                                     if is_windows {
-                                        "System (+ Windows Folders)"
+                                        i18n::tr("settings.icon_system_all_win")
                                     } else {
-                                        "System (+ Theme Folders)"
+                                        i18n::tr("settings.icon_system_all_unix")
                                     },
                                     ws.settings.icon_style == IconStyle::SystemAll,
                                     p,
@@ -1531,7 +1549,7 @@ fn render_settings_card(
                                 ))
                                 .child(choice_pill(
                                     "icon-style-minimal",
-                                    "Minimal",
+                                    i18n::tr("settings.icon_minimal"),
                                     ws.settings.icon_style == IconStyle::Minimal,
                                     p,
                                     cx.listener(|this, _, _, cx| {
@@ -1550,8 +1568,8 @@ fn render_settings_card(
                         .border_b_1()
                         .border_color(solid(p.border_subtle))
                         .child(setting_label(
-                            "Size Units",
-                            "Choose binary (KiB/MiB) or decimal (KB/MB) formatting.",
+                            i18n::tr("settings.size_unit"),
+                            i18n::tr("settings.size_unit_desc"),
                             p,
                         ))
                         .child(
@@ -1560,7 +1578,7 @@ fn render_settings_card(
                                 .gap_1()
                                 .child(choice_pill(
                                     "unit-bin",
-                                    "Binary",
+                                    i18n::tr("settings.size_binary_short"),
                                     ws.settings.size_unit == SizeUnit::Binary,
                                     p,
                                     cx.listener(|this, _, _, cx| {
@@ -1569,7 +1587,7 @@ fn render_settings_card(
                                 ))
                                 .child(choice_pill(
                                     "unit-dec",
-                                    "Decimal",
+                                    i18n::tr("settings.size_decimal_short"),
                                     ws.settings.size_unit == SizeUnit::Decimal,
                                     p,
                                     cx.listener(|this, _, _, cx| {
@@ -1862,7 +1880,7 @@ fn render_settings_card(
                                         Button::new("sb-sec-reset")
                                             .with_size(Size::XSmall)
                                             .ghost()
-                                            .label("Reset")
+                                            .label(i18n::tr("common.reset"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.reset_sidebar_sections(cx);
                                             })),
@@ -2003,7 +2021,7 @@ fn render_settings_card(
                                             Button::new("qa-reset")
                                                 .with_size(Size::XSmall)
                                                 .ghost()
-                                                .label("Reset")
+                                                .label(i18n::tr("common.reset"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.reset_quick_access(cx);
                                                 })),
@@ -2154,7 +2172,7 @@ fn render_settings_card(
                                                                 .bg(solid(p.bg_elevated))
                                                                 .text_size(px(10.5))
                                                                 .text_color(solid(p.text_muted))
-                                                                .child("Pinned"),
+                                                                .child(i18n::tr("nav.pinned")),
                                                         )
                                                     }),
                                             )
@@ -2174,7 +2192,7 @@ fn render_settings_card(
                                                     .with_size(Size::XSmall)
                                                     .ghost()
                                                     .icon(LucideIcon::X)
-                                                    .tooltip("Unpin from Quick Access")
+                                                    .tooltip(i18n::tr("settings.unpin_quick_access"))
                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                         this.unpin_folder(&path_unpin, cx);
                                                     }))
@@ -2271,7 +2289,7 @@ fn render_settings_card(
                                                 .with_size(Size::XSmall)
                                                 .primary()
                                                 .disabled(svc_busy)
-                                                .label("Install & Start")
+                                                .label(i18n::tr("settings.install_start"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.install_mft_service(cx);
                                                 })),
@@ -2283,7 +2301,7 @@ fn render_settings_card(
                                                 .with_size(Size::XSmall)
                                                 .primary()
                                                 .disabled(svc_busy)
-                                                .label("Start")
+                                                .label(i18n::tr("settings.start"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.start_mft_service(cx);
                                                 })),
@@ -2294,7 +2312,7 @@ fn render_settings_card(
                                             Button::new("svc-rebuild")
                                                 .with_size(Size::XSmall)
                                                 .disabled(svc_busy)
-                                                .label("Rebuild")
+                                                .label(i18n::tr("settings.rebuild"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.rebuild_mft_index(cx);
                                                 })),
@@ -2304,7 +2322,7 @@ fn render_settings_card(
                                                 .with_size(Size::XSmall)
                                                 .danger()
                                                 .disabled(svc_busy)
-                                                .label("Uninstall")
+                                                .label(i18n::tr("settings.uninstall"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.uninstall_mft_service(cx);
                                                 })),
@@ -2415,7 +2433,7 @@ fn render_settings_card(
                                         Button::new("win-enable-default")
                                             .with_size(Size::XSmall)
                                             .primary()
-                                            .label("Enable")
+                                            .label(i18n::tr("common.enabled"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.enable_default_file_manager(cx);
                                             })),
@@ -2426,7 +2444,7 @@ fn render_settings_card(
                                         Button::new("win-restore-default")
                                             .with_size(Size::XSmall)
                                             .danger()
-                                            .label("Restore Windows Explorer")
+                                            .label(i18n::tr("settings.restore_windows_explorer"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.restore_default_file_manager(cx);
                                             })),
@@ -2464,7 +2482,7 @@ fn render_settings_card(
                                                 .text_size(px(13.))
                                                 .font_medium()
                                                 .text_color(solid(p.status_success))
-                                                .child("Active"),
+                                                .child(i18n::tr("settings.lang_active_badge")),
                                         )
                                     })
                                     .child(choice_pill(
@@ -2666,7 +2684,7 @@ fn render_settings_card(
                                         .with_size(Size::XSmall)
                                         .ghost()
                                         .icon(LucideIcon::ExternalLink)
-                                        .tooltip("Open GitHub Releases")
+                                        .tooltip(i18n::tr("settings.open_github_releases"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.open_releases_page(cx);
                                         })),
@@ -3230,7 +3248,7 @@ fn render_shortcuts_section(
                             div()
                                 .text_xs()
                                 .text_color(solid(p.text_muted))
-                                .child("Changes apply immediately and are saved to config.toml."),
+                                .child(i18n::tr("settings.changes_apply_immediately")),
                         ),
                 )
                 .child(
@@ -3362,7 +3380,7 @@ fn render_shortcuts_section(
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.cancel_recording_shortcut(cx);
                         }))
-                        .child("Cancel"),
+                        .child(i18n::tr("common.cancel")),
                 ),
         );
     } else if let Some((ref msg, is_err)) = ws.shortcut_notice {
@@ -3445,7 +3463,7 @@ fn render_shortcuts_section(
                         .items_center()
                         .justify_between()
                         .gap_3()
-                        .child(setting_label_shared("Keymap Presets", preset_subtitle, p))
+                        .child(setting_label_shared(i18n::tr("settings.keymap_presets"), preset_subtitle, p))
                         .when(custom_count > 0, |el| {
                             el.child(
                                 div()
@@ -3467,7 +3485,7 @@ fn render_shortcuts_section(
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.reset_all_shortcuts(cx);
                                     }))
-                                    .child("Reset All"),
+                                    .child(i18n::tr("settings.shortcuts_reset_all")),
                             )
                         }),
                 )
@@ -3557,7 +3575,7 @@ fn render_shortcuts_section(
                             .text_size(px(11.))
                             .font_semibold()
                             .text_color(solid(p.text_muted))
-                            .child("NAME"),
+                            .child(i18n::tr("settings.shortcuts_col_action")),
                     )
                     .child(
                         div()
@@ -3566,7 +3584,7 @@ fn render_shortcuts_section(
                             .text_size(px(11.))
                             .font_semibold()
                             .text_color(solid(p.text_muted))
-                            .child("WHAT IT DOES"),
+                            .child(i18n::tr("settings.shortcuts_col_description")),
                     )
                     .child(
                         div()
@@ -3576,7 +3594,7 @@ fn render_shortcuts_section(
                             .text_size(px(11.))
                             .font_semibold()
                             .text_color(solid(p.text_muted))
-                            .child("CURRENT SHORTCUT"),
+                            .child(i18n::tr("settings.shortcuts_col_shortcut")),
                     ),
             ),
             ShortcutsSubTab::Customize => group_card.child(
@@ -3595,7 +3613,7 @@ fn render_shortcuts_section(
                             .text_size(px(11.))
                             .font_semibold()
                             .text_color(solid(p.text_muted))
-                            .child("NAME"),
+                            .child(i18n::tr("settings.shortcuts_col_action")),
                     )
                     .child(
                         div()
@@ -3604,7 +3622,7 @@ fn render_shortcuts_section(
                             .text_size(px(11.))
                             .font_semibold()
                             .text_color(solid(p.text_muted))
-                            .child("CURRENT SHORTCUT"),
+                            .child(i18n::tr("settings.shortcuts_col_shortcut")),
                     )
                     .child(
                         div()
@@ -3614,7 +3632,7 @@ fn render_shortcuts_section(
                             .text_size(px(11.))
                             .font_semibold()
                             .text_color(solid(p.text_muted))
-                            .child("ASSIGN"),
+                            .child(i18n::tr("settings.shortcuts_col_custom")),
                     ),
             ),
         };
@@ -3724,7 +3742,7 @@ fn render_shortcuts_section(
                                             .text_size(px(10.))
                                             .font_medium()
                                             .text_color(solid(p.accent_primary))
-                                            .child("Custom"),
+                                            .child(i18n::tr("settings.shortcuts_custom_badge")),
                                     )
                                 }),
                         )
@@ -3754,7 +3772,7 @@ fn render_shortcuts_section(
                                             .border_color(solid(p.border_subtle))
                                             .text_size(px(11.))
                                             .text_color(solid(p.text_muted))
-                                            .child("Reserved"),
+                                            .child(i18n::tr("settings.shortcuts_reserved_badge")),
                                     )
                                 })
                                 .when(action.is_customizable(), |el| {
@@ -3880,7 +3898,7 @@ fn render_shortcuts_section(
                 .text_center()
                 .text_xs()
                 .text_color(solid(p.text_muted))
-                .child("No shortcuts match your filter."),
+                .child(i18n::tr("settings.shortcuts_no_match")),
         );
     }
 
@@ -3892,7 +3910,7 @@ fn render_shortcut_badges(bindings: &[String], p: Palette) -> impl IntoElement {
         return div()
             .text_xs()
             .text_color(solid(p.text_muted))
-            .child("Unassigned")
+            .child(i18n::tr("settings.shortcuts_unassigned"))
             .into_any_element();
     }
     h_flex()

@@ -705,7 +705,7 @@ pub fn render_home_view(
                                                         .text_xs()
                                                         .font_semibold()
                                                         .text_color(solid(p.text_primary))
-                                                        .child("P2P File Transfer"),
+                                                        .child(i18n::tr("nav.p2p_send_receive")),
                                                 )
                                                 .when(p2p_active, |el| {
                                                     el.child(
@@ -805,7 +805,7 @@ pub fn render_home_view(
                                                 .text_xs()
                                                 .font_semibold()
                                                 .text_color(solid(p.text_primary))
-                                                .child("Disk Space Analyzer"),
+                                                .child(i18n::tr("nav.disk_analyzer")),
                                         )
                                         .child(
                                             div()
@@ -896,7 +896,7 @@ pub fn render_trash_view(
                             Button::new("trash-refresh")
                                 .with_size(Size::XSmall)
                                 .ghost()
-                                .label("Refresh")
+                                .label(i18n::tr("common.refresh"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.refresh_trash_items(cx);
                                 })),
@@ -1021,7 +1021,7 @@ pub fn render_trash_view(
                                     Button::new(("trash-restore", i))
                                         .with_size(Size::XSmall)
                                         .ghost()
-                                        .label("Restore")
+                                        .label(i18n::tr("views.restore"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.restore_trash_item(
                                                 restore_id.clone(),
@@ -1034,7 +1034,7 @@ pub fn render_trash_view(
                                     Button::new(("trash-purge", i))
                                         .with_size(Size::XSmall)
                                         .danger()
-                                        .label("Delete")
+                                        .label(i18n::tr("common.delete"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.purge_trash_item(
                                                 purge_id.clone(),
