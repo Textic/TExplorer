@@ -381,6 +381,13 @@ settings:
   shortcuts_reserved_badge: "Reserved"
   shortcuts_no_match: "No shortcuts match your filter."
   shortcuts_unassigned: "Unassigned"
+  date_format: "Date Format"
+  date_format_desc: "Choose how file timestamps are displayed (24h clock)."
+  date_format_auto_desc: "Follows your active locale (currently %{resolved})."
+  date_format_auto: "Auto"
+  date_format_iso: "ISO (YYYY-MM-DD)"
+  date_format_dmy: "DD/MM/YYYY"
+  date_format_mdy: "MM/DD/YYYY"
 
 modal:
   new_folder_title: "New Folder"

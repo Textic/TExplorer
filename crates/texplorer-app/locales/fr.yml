@@ -381,6 +381,13 @@ settings:
   shortcuts_reserved_badge: "Réservé"
   shortcuts_no_match: "Aucun raccourci ne correspond au filtre."
   shortcuts_unassigned: "Non attribué"
+  date_format: "Format de date"
+  date_format_desc: "Choisissez le format d'affichage des dates et heures (24h)."
+  date_format_auto_desc: "Suit la langue/région active (actuellement %{resolved})."
+  date_format_auto: "Automatique"
+  date_format_iso: "ISO (AAAA-MM-JJ)"
+  date_format_dmy: "JJ/MM/AAAA"
+  date_format_mdy: "MM/JJ/AAAA"
 
 modal:
   new_folder_title: "Nouveau dossier"

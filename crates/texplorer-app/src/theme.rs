@@ -17,8 +17,8 @@ use gpui_kit::{
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use texplorer_core::{
-    AccentPreset, AppSettings, ColorOverrides, DriveKind, FileKind, KnownFolderKind, SizeUnit,
-    ThemePreset, WindowBackdrop,
+    AccentPreset, AppSettings, ColorOverrides, DateFormat, DriveKind, FileKind, KnownFolderKind,
+    SizeUnit, ThemePreset, WindowBackdrop,
 };
 use texplorer_platform::apply_window_backdrop;
 
@@ -833,8 +833,77 @@ static LOCAL_UTC_OFFSET_SECS: LazyLock<i64> = LazyLock::new(|| {
     i64::from(chrono::Local::now().offset().local_minus_utc())
 });
 
-/// Fast, syscall-free timestamp formatter (`YYYY-MM-DD HH:MM`) safe inside virtualized frames.
-pub fn format_timestamp(unix_secs: i64) -> String {
+static SYSTEM_LOCALE: LazyLock<String> = LazyLock::new(|| {
+    sys_locale::get_locale().unwrap_or_else(|| "en".to_string())
+});
+
+/// Maps a BCP-47 / POSIX locale tag to its conventional numeric date order (`Iso`, `Dmy`, or `Mdy`).
+pub fn date_format_for_locale(raw: &str) -> DateFormat {
+    let norm = raw.trim().replace('_', "-").to_ascii_lowercase();
+    if norm.is_empty() {
+        return DateFormat::Iso;
+    }
+    if norm.starts_with("en-us") || norm.starts_with("en-ph") {
+        return DateFormat::Mdy;
+    }
+    if norm.starts_with("zh")
+        || norm.starts_with("ja")
+        || norm.starts_with("ko")
+        || norm.starts_with("hu")
+        || norm.starts_with("sv")
+        || norm.starts_with("lt")
+        || norm.starts_with("en-ca")
+        || norm.starts_with("fr-ca")
+    {
+        return DateFormat::Iso;
+    }
+    if norm.starts_with("pt")
+        || norm.starts_with("es")
+        || norm.starts_with("fr")
+        || norm.starts_with("de")
+        || norm.starts_with("it")
+        || norm.starts_with("nl")
+        || norm.starts_with("ru")
+        || norm.starts_with("uk")
+        || norm.starts_with("pl")
+        || norm.starts_with("tr")
+        || norm.starts_with("ar")
+        || norm.starts_with("hi")
+        || norm.starts_with("id")
+        || norm.starts_with("vi")
+        || norm.starts_with("th")
+        || norm.starts_with("en-gb")
+        || norm.starts_with("en-au")
+        || norm.starts_with("en-nz")
+        || norm.starts_with("en-ie")
+        || norm.starts_with("en-in")
+        || norm.starts_with("en-za")
+        || norm.starts_with("en-sg")
+    {
+        return DateFormat::Dmy;
+    }
+    DateFormat::Iso
+}
+
+/// Resolves `DateFormat::Auto` to a concrete format (`Iso`, `Dmy`, or `Mdy`) without syscalls.
+/// Prefers the active non-English UI locale when set, otherwise falls back to the cached OS locale.
+pub fn resolve_date_format(fmt: DateFormat) -> DateFormat {
+    match fmt {
+        DateFormat::Auto => {
+            let ui_locale = rust_i18n::locale();
+            let ui_str: &str = ui_locale.as_ref();
+            if !ui_str.is_empty() && !ui_str.eq_ignore_ascii_case("en") {
+                date_format_for_locale(ui_str)
+            } else {
+                date_format_for_locale(&SYSTEM_LOCALE)
+            }
+        }
+        other => other,
+    }
+}
+
+/// Fast, syscall-free timestamp formatter safe inside virtualized frames.
+pub fn format_timestamp(unix_secs: i64, fmt: DateFormat) -> String {
     if unix_secs <= 0 {
         return "—".to_string();
     }
@@ -844,7 +913,13 @@ pub fn format_timestamp(unix_secs: i64) -> String {
     let hour = secs_of_day / 3_600;
     let minute = (secs_of_day % 3_600) / 60;
     let (year, month, day) = civil_from_days(days);
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
+    match resolve_date_format(fmt) {
+        DateFormat::Dmy => format!("{day:02}/{month:02}/{year:04} {hour:02}:{minute:02}"),
+        DateFormat::Mdy => format!("{month:02}/{day:02}/{year:04} {hour:02}:{minute:02}"),
+        DateFormat::Iso | DateFormat::Auto => {
+            format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
+        }
+    }
 }
 
 /// Howard Hinnant's civil-from-days algorithm converting days since 1970-01-01 to `(Y, M, D)`.
@@ -935,5 +1010,46 @@ mod tests {
             assert_eq!(fully_solid.sidebar_bg().a, 1.0);
             assert_eq!(fully_solid.header_bg().a, 1.0);
         }
+    }
+
+    #[test]
+    fn date_format_locale_mapping_and_timestamp_output() {
+        assert_eq!(date_format_for_locale("pt-BR"), DateFormat::Dmy);
+        assert_eq!(date_format_for_locale("pt_BR.UTF-8"), DateFormat::Dmy);
+        assert_eq!(date_format_for_locale("es"), DateFormat::Dmy);
+        assert_eq!(date_format_for_locale("fr-FR"), DateFormat::Dmy);
+        assert_eq!(date_format_for_locale("de"), DateFormat::Dmy);
+        assert_eq!(date_format_for_locale("en-GB"), DateFormat::Dmy);
+        assert_eq!(date_format_for_locale("en-US"), DateFormat::Mdy);
+        assert_eq!(date_format_for_locale("zh-CN"), DateFormat::Iso);
+        assert_eq!(date_format_for_locale("en-CA"), DateFormat::Iso);
+        assert_eq!(date_format_for_locale("en"), DateFormat::Iso);
+
+        assert_eq!(format_timestamp(0, DateFormat::Iso), "—");
+        assert_eq!(format_timestamp(-10, DateFormat::Dmy), "—");
+
+        // Use a timestamp where local offset shifts cannot alter the separator/order structure.
+        let sample = 1_766_275_200; // 2025-12-21 00:00 UTC
+        let iso = format_timestamp(sample, DateFormat::Iso);
+        let dmy = format_timestamp(sample, DateFormat::Dmy);
+        let mdy = format_timestamp(sample, DateFormat::Mdy);
+        assert_eq!(iso.len(), 16);
+        assert_eq!(dmy.len(), 16);
+        assert_eq!(mdy.len(), 16);
+        assert_eq!(&iso[4..5], "-");
+        assert_eq!(&iso[7..8], "-");
+        assert_eq!(&dmy[2..3], "/");
+        assert_eq!(&dmy[5..6], "/");
+        assert_eq!(&mdy[2..3], "/");
+        assert_eq!(&mdy[5..6], "/");
+        // Verify YYYY, MM, DD parts match across all three formats
+        assert_eq!(&iso[0..4], &dmy[6..10]);
+        assert_eq!(&iso[0..4], &mdy[6..10]);
+        assert_eq!(&iso[5..7], &dmy[3..5]);
+        assert_eq!(&iso[5..7], &mdy[0..2]);
+        assert_eq!(&iso[8..10], &dmy[0..2]);
+        assert_eq!(&iso[8..10], &mdy[3..5]);
+        assert_eq!(&iso[11..16], &dmy[11..16]);
+        assert_eq!(&iso[11..16], &mdy[11..16]);
     }
 }

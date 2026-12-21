@@ -381,6 +381,13 @@ settings:
   shortcuts_reserved_badge: "Reservado"
   shortcuts_no_match: "Ningún atajo coincide con el filtro."
   shortcuts_unassigned: "Sin asignar"
+  date_format: "Formato de fecha"
+  date_format_desc: "Elige cómo se muestran las fechas y horas de los archivos (formato 24h)."
+  date_format_auto_desc: "Sigue la configuración regional activa (actualmente %{resolved})."
+  date_format_auto: "Automático"
+  date_format_iso: "ISO (AAAA-MM-DD)"
+  date_format_dmy: "DD/MM/AAAA"
+  date_format_mdy: "MM/DD/AAAA"
 
 modal:
   new_folder_title: "Nueva carpeta"

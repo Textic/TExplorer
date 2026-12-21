@@ -320,6 +320,44 @@ impl SizeUnit {
     }
 }
 
+/// Timestamp date formatting standard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum DateFormat {
+    /// Follow the active UI / OS locale (e.g. DMY for pt-BR/es/fr/de, MDY for en-US, ISO for zh-CN).
+    #[serde(alias = "auto")]
+    Auto,
+    /// ISO-style `YYYY-MM-DD HH:MM` (default).
+    #[default]
+    #[serde(alias = "iso")]
+    Iso,
+    /// Day-first `DD/MM/YYYY HH:MM`.
+    #[serde(alias = "dmy")]
+    Dmy,
+    /// Month-first `MM/DD/YYYY HH:MM`.
+    #[serde(alias = "mdy")]
+    Mdy,
+}
+
+impl DateFormat {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Iso => "ISO (YYYY-MM-DD)",
+            Self::Dmy => "DD/MM/YYYY",
+            Self::Mdy => "MM/DD/YYYY",
+        }
+    }
+
+    pub fn as_toml_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Iso => "iso",
+            Self::Dmy => "dmy",
+            Self::Mdy => "mdy",
+        }
+    }
+}
+
 /// Controls UI motion intensity across overlays, drawers, panels, progress bars, and micro-interactions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AnimationMode {
@@ -621,6 +659,7 @@ pub struct AppSettings {
     pub radius: u8,
     pub row_radius: u8,
     pub size_unit: SizeUnit,
+    pub date_format: DateFormat,
     pub default_view_mode: ViewMode,
     pub default_group_by: GroupBy,
     pub show_tabs: bool,
@@ -687,6 +726,7 @@ impl Default for AppSettings {
             radius: 4,
             row_radius: 6,
             size_unit: SizeUnit::Binary,
+            date_format: DateFormat::Iso,
             default_view_mode: ViewMode::Details,
             default_group_by: GroupBy::None,
             show_tabs: true,
