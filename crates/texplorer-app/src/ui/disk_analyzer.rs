@@ -1,3 +1,4 @@
+use crate::i18n;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -122,7 +123,7 @@ pub struct DiskAnalyzerState {
 impl DiskAnalyzerState {
     pub fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self {
         let filter_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Filter analyzed items..."));
+            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::tr("disk.filter_placeholder")));
         let filter_sub = cx.subscribe_in(
             &filter_input,
             window,
@@ -369,7 +370,7 @@ fn render_target_toolbar(
                         .with_size(Size::XSmall)
                         .danger()
                         .icon(LucideIcon::X)
-                        .label("Cancel")
+                        .label(i18n::tr("common.cancel"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.cancel_disk_scan(cx);
                         }))
@@ -380,7 +381,7 @@ fn render_target_toolbar(
                         .primary()
                         .disabled(!has_target)
                         .icon(LucideIcon::RefreshCw)
-                        .label("Rescan")
+                        .label(i18n::tr("disk.rescan"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.rescan_disk_analyzer(cx);
                         }))
@@ -720,7 +721,7 @@ fn render_subtab_action_bar(
                             .with_size(Size::XSmall)
                             .ghost()
                             .icon(LucideIcon::FolderOpen)
-                            .label("Open in TExplorer")
+                            .label(i18n::tr("disk.open_in_texplorer"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.reveal_disk_node_in_explorer(nid, window, cx);
                             })),
@@ -730,7 +731,7 @@ fn render_subtab_action_bar(
                             .with_size(Size::XSmall)
                             .ghost()
                             .icon(LucideIcon::ExternalLink)
-                            .tooltip("Open File / Folder")
+                            .tooltip(i18n::tr("disk.open_item_tooltip"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.open_disk_node_item(nid, window, cx);
                             })),
@@ -740,7 +741,7 @@ fn render_subtab_action_bar(
                             .with_size(Size::XSmall)
                             .ghost()
                             .icon(LucideIcon::Copy)
-                            .tooltip("Copy Full Path")
+                            .tooltip(i18n::tr("inspector.copy_path"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.copy_disk_node_path(nid, cx);
                             })),
@@ -795,7 +796,7 @@ fn render_subtab_action_bar(
                                 this.prompt_permanent_delete_disk_node(nid, cx);
                             }))
                             .child(Icon::new(LucideIcon::TriangleAlert).xsmall())
-                            .child("Delete Permanently"),
+                            .child(i18n::tr("modal.confirm_delete_title")),
                     )
                 })
                 .when(active_tab == DiskAnalyzerTab::Tree, |el| {
@@ -832,7 +833,7 @@ fn render_subtab_action_bar(
                                     this.toggle_disk_treemap(cx);
                                 }))
                                 .child(Icon::new(LucideIcon::LayoutGrid).xsmall())
-                                .child("Treemap"),
+                                .child(i18n::tr("disk.treemap")),
                         )
                 }),
         )
@@ -974,7 +975,7 @@ fn render_trash_confirm_bar(
                         .with_size(Size::XSmall)
                         .ghost()
                         .disabled(trashing)
-                        .label("Cancel")
+                        .label(i18n::tr("common.cancel"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.cancel_trash_disk_node(cx);
                         })),
@@ -1021,7 +1022,7 @@ fn render_main_body(
                     .text_sm()
                     .font_semibold()
                     .text_color(solid(p.text_primary))
-                    .child("Scan failed"),
+                    .child(i18n::tr("disk.scan_failed")),
             )
             .child(
                 div()
@@ -1033,7 +1034,7 @@ fn render_main_body(
                 Button::new("da-retry-err")
                     .with_size(Size::Small)
                     .primary()
-                    .label("Retry Scan")
+                    .label(i18n::tr("disk.retry_scan"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.rescan_disk_analyzer(cx);
                     })),
@@ -1132,7 +1133,7 @@ fn render_empty_state(
                             .with_size(Size::Small)
                             .primary()
                             .icon(LucideIcon::Monitor)
-                            .label("Scan All Drives")
+                            .label(i18n::tr("disk.scan_all_drives"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.start_disk_scan(DiskScanTarget::AllFixedDrives, cx);
                             })),
@@ -1142,7 +1143,7 @@ fn render_empty_state(
                             .with_size(Size::Small)
                             .outline()
                             .icon(LucideIcon::FolderOpen)
-                            .label("Pick Folder...")
+                            .label(i18n::tr("disk.pick_folder"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.pick_disk_analyzer_folder(cx);
                             })),
@@ -1188,13 +1189,13 @@ fn render_tree_table(
                         .text_sm()
                         .font_semibold()
                         .text_color(solid(p.text_primary))
-                        .child("No matching items"),
+                        .child(i18n::tr("disk.no_matching_items")),
                 )
                 .child(
                     div()
                         .text_xs()
                         .text_color(solid(p.text_muted))
-                        .child("Clear the filter or scan another drive."),
+                        .child(i18n::tr("disk.no_matching_items_hint")),
                 )
                 .into_any_element()
         } else {
@@ -1641,7 +1642,7 @@ fn render_tree_rows(
                                         .bg(soft_tint(p.status_error, 0.14))
                                         .text_size(px(10.5))
                                         .text_color(solid(p.status_error))
-                                        .child("Denied"),
+                                        .child(i18n::tr("disk.denied")),
                                 )
                             }),
                     )
@@ -1877,7 +1878,7 @@ fn render_treemap_pane(
                                     .with_size(Size::XSmall)
                                     .ghost()
                                     .icon(LucideIcon::ArrowUp)
-                                    .tooltip("Zoom Out One Level")
+                                    .tooltip(i18n::tr("disk.zoom_out_tooltip"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.disk_treemap_zoom_up(cx);
                                     })),
@@ -2000,7 +2001,7 @@ fn render_treemap_pane(
                                 .with_size(Size::XSmall)
                                 .ghost()
                                 .icon(IconName::Close)
-                                .tooltip("Hide Treemap")
+                                .tooltip(i18n::tr("disk.hide_treemap_tooltip"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.toggle_disk_treemap(cx);
                                 })),
@@ -2353,13 +2354,13 @@ fn render_top_files_view(
                         .text_sm()
                         .font_semibold()
                         .text_color(solid(p.text_primary))
-                        .child("No matching files"),
+                        .child(i18n::tr("disk.no_matching_files")),
                 )
                 .child(
                     div()
                         .text_xs()
                         .text_color(solid(p.text_muted))
-                        .child("Clear active filters to inspect the largest files."),
+                        .child(i18n::tr("disk.no_matching_files_hint")),
                 )
                 .into_any_element()
         } else {
@@ -2585,7 +2586,7 @@ fn render_extensions_view(
                     div()
                         .text_xs()
                         .text_color(solid(p.text_muted))
-                        .child("No files found in scan."),
+                        .child(i18n::tr("disk.no_files_found")),
                 )
                 .into_any_element()
         } else {
