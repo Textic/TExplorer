@@ -115,6 +115,7 @@ enum MenuAction {
     CopyPaths(Vec<PathBuf>),
     OpenTerminal(PathBuf),
     OpenEditor(PathBuf),
+    RunScript(PathBuf, bool),
     RunCustomScript(Box<CustomScript>, PathBuf, Vec<PathBuf>),
     PinFolder(PathBuf),
     UnpinFolder(PathBuf),
@@ -356,6 +357,43 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
             if !is_dir
                 && let Some(local_path) = entry.location.as_local_path()
             {
+                let ext = entry.extension.to_ascii_lowercase();
+                let is_ps1 = ext == "ps1";
+                let is_win_batch = matches!(ext.as_str(), "bat" | "cmd");
+                let is_unix_shell = matches!(ext.as_str(), "sh" | "bash" | "zsh");
+                let is_win_exe = matches!(ext.as_str(), "exe" | "msi");
+
+                if is_ps1 {
+                    rows.push(MenuRow::Item {
+                        id: "ctx-run-ps1",
+                        label: i18n::tr("ctx.run_powershell").into(),
+                        shortcut: None,
+                        icon: MenuIcon::Lucide(LucideIcon::Play),
+                        danger: false,
+                        action: MenuAction::RunScript(local_path.to_path_buf(), false),
+                    });
+                } else if (cfg!(target_os = "windows") && is_win_batch)
+                    || (!cfg!(target_os = "windows") && is_unix_shell)
+                {
+                    rows.push(MenuRow::Item {
+                        id: "ctx-run-script",
+                        label: i18n::tr("ctx.run_script").into(),
+                        shortcut: None,
+                        icon: MenuIcon::Lucide(LucideIcon::Play),
+                        danger: false,
+                        action: MenuAction::RunScript(local_path.to_path_buf(), false),
+                    });
+                }
+                if cfg!(target_os = "windows") && (is_ps1 || is_win_batch || is_win_exe) {
+                    rows.push(MenuRow::Item {
+                        id: "ctx-run-admin",
+                        label: i18n::tr("ctx.run_as_admin").into(),
+                        shortcut: None,
+                        icon: MenuIcon::Lucide(LucideIcon::ShieldCheck),
+                        danger: false,
+                        action: MenuAction::RunScript(local_path.to_path_buf(), true),
+                    });
+                }
                 rows.push(MenuRow::Item {
                     id: "ctx-open-with",
                     label: i18n::tr("ctx.open_with").into(),
@@ -1737,6 +1775,7 @@ fn execute_action(
         MenuAction::CopyPaths(paths) => ws.copy_paths_to_clipboard(&paths, cx),
         MenuAction::OpenTerminal(path) => ws.open_terminal_at(&path, cx),
         MenuAction::OpenEditor(path) => ws.open_editor_at(&path, cx),
+        MenuAction::RunScript(path, elevated) => ws.run_script_at(&path, elevated, cx),
         MenuAction::RunCustomScript(script, cwd, selected) => {
             ws.run_custom_script_action(*script, cwd, selected, cx);
         }

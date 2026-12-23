@@ -145,6 +145,9 @@ sort:
 
 ctx:
   open: "Abrir"
+  run_script: "Ejecutar script"
+  run_powershell: "Ejecutar con PowerShell"
+  run_as_admin: "Ejecutar como administrador"
   browse_archive: "Explorar archivo comprimido"
   open_with: "Abrir con..."
   quicklook: "Vista rápida (QuickLook)"
@@ -283,6 +286,7 @@ settings:
   show_brand_title: "Título de marca"
   show_hidden_files: "Mostrar archivos ocultos por defecto"
   show_file_extensions: "Mostrar extensiones de archivo"
+  show_file_extensions_desc: "Muestra las extensiones como .txt, .log o .ps1 al final del nombre de los archivos."
   show_sidebar: "Barra lateral izquierda"
   show_inspector: "Panel inspector derecho"
   file_list_scrollbar: "Barra de desplazamiento de archivos"

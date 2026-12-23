@@ -812,6 +812,184 @@ fn remove_dir_readonly(path: &Path) -> Result<(), DeleteRawError> {
     }
 }
 
+/// Formats `powershell.exe` command-line arguments for launching a `.ps1` script elevated via `ShellExecuteW`.
+pub fn format_powershell_file_args(path: &Path) -> String {
+    let escaped = path.display().to_string().replace('"', "\\\"");
+    format!("-ExecutionPolicy Bypass -File \"{escaped}\"")
+}
+
+/// Formats the raw `cmd.exe /C` argument for running a `.bat` / `.cmd` script with proper outer quoting.
+pub fn format_cmd_run_raw_arg(path: &Path) -> String {
+    format!("/C \"\"{}\"\"", path.display())
+}
+
+/// Formats `cmd.exe /C` arguments for an elevated `.bat` / `.cmd` run so `cwd` stays in the script's directory.
+pub fn format_cmd_elevated_args(path: &Path) -> String {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let dir = normalize_terminal_dir(parent);
+        format!("/C \"cd /d \"{}\" && \"{}\"\"", dir.display(), path.display())
+    } else {
+        format_cmd_run_raw_arg(path)
+    }
+}
+
+/// Executes a local script (`.ps1`, `.bat`, `.cmd` on Windows; `.sh`, `.bash`, `.zsh`, `.ps1` on Linux)
+/// or launches an executable with optional UAC elevation on Windows.
+pub fn run_script_file(path: &Path, elevated: bool, preferred_terminal: &str) -> Result<(), String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let working_dir = normalize_terminal_dir(path);
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+        let _ = preferred_terminal;
+
+        match ext.as_str() {
+            "ps1" => {
+                if elevated {
+                    launch_executable_elevated(
+                        Path::new("powershell.exe"),
+                        &format_powershell_file_args(path),
+                        Some(&working_dir),
+                    )
+                } else {
+                    Command::new("powershell.exe")
+                        .args(["-ExecutionPolicy", "Bypass", "-File"])
+                        .arg(path)
+                        .current_dir(&working_dir)
+                        .creation_flags(CREATE_NEW_CONSOLE)
+                        .spawn()
+                        .map(|_| ())
+                        .map_err(|e| format!("Failed running PowerShell script: {e}"))
+                }
+            }
+            "bat" | "cmd" => {
+                if elevated {
+                    launch_executable_elevated(
+                        Path::new("cmd.exe"),
+                        &format_cmd_elevated_args(path),
+                        Some(&working_dir),
+                    )
+                } else {
+                    Command::new("cmd.exe")
+                        .raw_arg(format_cmd_run_raw_arg(path))
+                        .current_dir(&working_dir)
+                        .creation_flags(CREATE_NEW_CONSOLE)
+                        .spawn()
+                        .map(|_| ())
+                        .map_err(|e| format!("Failed running batch script: {e}"))
+                }
+            }
+            _ => {
+                if elevated {
+                    launch_executable_elevated(path, "", Some(&working_dir))
+                } else {
+                    open_item(path)
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = elevated;
+        let script_str = path.to_string_lossy().into_owned();
+        let (runner, runner_args): (&str, Vec<String>) = match ext.as_str() {
+            "ps1" => ("pwsh", vec!["-File".to_string(), script_str]),
+            "bash" => ("bash", vec![script_str]),
+            "zsh" => ("zsh", vec![script_str]),
+            _ => ("sh", vec![script_str]),
+        };
+
+        let preferred = preferred_terminal.trim();
+        let env_term = std::env::var("TERMINAL").ok();
+        let mut candidates: Vec<String> = Vec::new();
+        if !preferred.is_empty()
+            && !preferred.eq_ignore_ascii_case("wt.exe")
+            && !preferred.eq_ignore_ascii_case("wt")
+        {
+            candidates.push(preferred.to_string());
+        }
+        if let Some(term) = env_term.filter(|s| !s.trim().is_empty()) {
+            candidates.push(term.trim().to_string());
+        }
+        for fallback in [
+            "xdg-terminal-exec",
+            "ghostty",
+            "kitty",
+            "alacritty",
+            "wezterm",
+            "konsole",
+            "gnome-terminal",
+            "xfce4-terminal",
+            "foot",
+            "tilix",
+            "x-terminal-emulator",
+            "xterm",
+        ] {
+            candidates.push(fallback.to_string());
+        }
+
+        for bin in candidates {
+            let mut cmd = Command::new(&bin);
+            match bin.as_str() {
+                "wezterm" => {
+                    cmd.arg("start")
+                        .arg("--cwd")
+                        .arg(&working_dir)
+                        .arg("--")
+                        .arg(runner)
+                        .args(&runner_args);
+                }
+                "gnome-terminal" => {
+                    cmd.arg("--working-directory")
+                        .arg(&working_dir)
+                        .arg("--")
+                        .arg(runner)
+                        .args(&runner_args);
+                }
+                "konsole" => {
+                    cmd.arg("--workdir")
+                        .arg(&working_dir)
+                        .arg("-e")
+                        .arg(runner)
+                        .args(&runner_args);
+                }
+                "alacritty" | "kitty" | "ghostty" | "foot" | "xfce4-terminal" | "tilix" => {
+                    cmd.arg("--working-directory")
+                        .arg(&working_dir)
+                        .arg("-e")
+                        .arg(runner)
+                        .args(&runner_args);
+                }
+                _ => {
+                    cmd.current_dir(&working_dir)
+                        .arg("-e")
+                        .arg(runner)
+                        .args(&runner_args);
+                }
+            }
+            cmd.current_dir(&working_dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            if cmd.spawn().is_ok() {
+                return Ok(());
+            }
+        }
+        Err("No supported Linux terminal emulator found in PATH to run script.".to_string())
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "linux")))]
+    {
+        let _ = (elevated, preferred_terminal, ext, working_dir);
+        open_item(path)
+    }
+}
+
 /// Launches an executable with Windows UAC elevation via `ShellExecuteW("runas")` (no PowerShell).
 pub fn launch_executable_elevated(
     exe: &Path,
@@ -972,5 +1150,21 @@ mod tests {
         assert!(create_hardlink(&dir, &dir.join("bad")).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn formats_script_run_args_with_spaces_and_parens() {
+        let ps1 = Path::new(r"C:\My Scripts\sync (work).ps1");
+        assert_eq!(
+            format_powershell_file_args(ps1),
+            r#"-ExecutionPolicy Bypass -File "C:\My Scripts\sync (work).ps1""#
+        );
+
+        let dir = PathBuf::from("My Scripts");
+        let bat = dir.join("build & run.bat");
+        let expected_raw = format!("/C \"\"{}\"\"", bat.display());
+        let expected_elev = format!("/C \"cd /d \"{}\" && \"{}\"\"", dir.display(), bat.display());
+        assert_eq!(format_cmd_run_raw_arg(&bat), expected_raw);
+        assert_eq!(format_cmd_elevated_args(&bat), expected_elev);
     }
 }

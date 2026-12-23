@@ -145,6 +145,9 @@ sort:
 
 ctx:
   open: "打开"
+  run_script: "运行脚本"
+  run_powershell: "使用 PowerShell 运行"
+  run_as_admin: "以管理员身份运行"
   browse_archive: "浏览压缩包"
   open_with: "打开方式..."
   quicklook: "快速预览 (QuickLook)"
@@ -283,6 +286,7 @@ settings:
   show_brand_title: "窗口品牌标题"
   show_hidden_files: "默认显示隐藏文件"
   show_file_extensions: "显示文件扩展名"
+  show_file_extensions_desc: "在文件名末尾显示 .txt、.log 或 .ps1 等扩展名。"
   show_sidebar: "左侧边栏"
   show_inspector: "右侧检查器面板"
   file_list_scrollbar: "文件列表滚动条"

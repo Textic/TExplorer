@@ -69,7 +69,8 @@ use texplorer_platform::{
     open_terminal_here, pick_files_dialog,
     pick_folder_dialog, purge_trash_items, query_default_explorer_status, restore_all_trash_items,
     restore_trash_items, restore_windows_explorer, reveal_in_windows_explorer, run_custom_script,
-    save_network_password, set_clipboard_files, set_linux_icon_theme, set_startup_prewarm,
+    run_script_file, save_network_password, set_clipboard_files, set_linux_icon_theme,
+    set_startup_prewarm,
     set_win_e_interception, spawn_as_desktop_user, spawn_video_player, start_native_file_drag,
     system_prefers_dark_mode, unlock_and_mount_luks, watch_file_associations,
 };
@@ -5893,6 +5894,23 @@ impl Workspace {
         });
     }
 
+    pub fn run_script_at(&mut self, path: &Path, elevated: bool, _cx: &mut Context<Self>) {
+        let path_owned = path.to_path_buf();
+        let terminal_cmd = self.settings.terminal_command.clone();
+        let tx = self.bg_tx.clone();
+        tokio_runtime().spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                run_script_file(&path_owned, elevated, &terminal_cmd).map(|()| None)
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("Failed running script: {e}")));
+            let _ = tx.unbounded_send(BgEvent::ShellOpFinished {
+                result,
+                refresh_side: None,
+            });
+        });
+    }
+
     pub fn reveal_in_windows_explorer(&mut self, path: &Path, _cx: &mut Context<Self>) {
         let path_owned = path.to_path_buf();
         let tx = self.bg_tx.clone();
@@ -8427,6 +8445,12 @@ impl Workspace {
                     self.settings.show_file_list_scrollbar,
                 ));
         }
+        cx.notify();
+    }
+
+    pub fn toggle_show_file_extensions(&mut self, cx: &mut Context<Self>) {
+        self.settings.show_file_extensions = !self.settings.show_file_extensions;
+        let _ = self.settings.save();
         cx.notify();
     }
 

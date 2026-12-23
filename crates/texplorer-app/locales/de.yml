@@ -145,6 +145,9 @@ sort:
 
 ctx:
   open: "Öffnen"
+  run_script: "Skript ausführen"
+  run_powershell: "Mit PowerShell ausführen"
+  run_as_admin: "Als Administrator ausführen"
   browse_archive: "Archiv durchsuchen"
   open_with: "Öffnen mit..."
   quicklook: "Schnellvorschau (QuickLook)"
@@ -283,6 +286,7 @@ settings:
   show_brand_title: "Fenster-Markentitel"
   show_hidden_files: "Versteckte Dateien standardmäßig anzeigen"
   show_file_extensions: "Dateierweiterungen anzeigen"
+  show_file_extensions_desc: "Zeigt Dateiendungen wie .txt, .log oder .ps1 am Ende von Dateinamen an."
   show_sidebar: "Linke Seitenleiste"
   show_inspector: "Rechtes Inspektor-Panel"
   file_list_scrollbar: "Bildlaufleiste der Dateiliste"

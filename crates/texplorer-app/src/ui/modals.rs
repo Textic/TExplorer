@@ -1797,6 +1797,33 @@ fn render_settings_card(
                         )),
                 )
                 .child(
+                    h_flex()
+                        .p_3()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .border_b_1()
+                        .border_color(solid(p.border_subtle))
+                        .child(setting_label(
+                            i18n::tr("settings.show_file_extensions"),
+                            i18n::tr("settings.show_file_extensions_desc"),
+                            p,
+                        ))
+                        .child(choice_pill(
+                            "ui-show-file-extensions",
+                            if ws.settings.show_file_extensions {
+                                i18n::tr("common.visible")
+                            } else {
+                                i18n::tr("common.hidden")
+                            },
+                            ws.settings.show_file_extensions,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                this.toggle_show_file_extensions(cx);
+                            }),
+                        )),
+                )
+                .child(
                     v_flex()
                         .p_3()
                         .gap_2()
