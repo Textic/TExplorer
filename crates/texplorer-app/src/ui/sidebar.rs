@@ -781,7 +781,7 @@ fn render_drives_section(
         .with_size(Size::XSmall)
         .ghost()
         .icon(IconName::RefreshCw)
-        .tooltip("Refresh Drives")
+        .tooltip(i18n::tr("nav.refresh_drives"))
         .on_click(cx.listener(|this, _, _, cx| {
             this.refresh_volumes(cx);
         }))
@@ -999,7 +999,7 @@ fn render_network_section(
                 .with_size(Size::XSmall)
                 .ghost()
                 .icon(LucideIcon::Plus)
-                .tooltip("Connect to Server or Shared Folder")
+                .tooltip(i18n::tr("nav.add_network"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_network_connect_modal(None, None, window, cx);
                 })),

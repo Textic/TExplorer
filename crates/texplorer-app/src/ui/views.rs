@@ -705,7 +705,7 @@ pub fn render_home_view(
                                                         .text_xs()
                                                         .font_semibold()
                                                         .text_color(solid(p.text_primary))
-                                                        .child("P2P File Transfer"),
+                                                        .child(i18n::tr("nav.p2p_send_receive")),
                                                 )
                                                 .when(p2p_active, |el| {
                                                     el.child(
@@ -805,7 +805,7 @@ pub fn render_home_view(
                                                 .text_xs()
                                                 .font_semibold()
                                                 .text_color(solid(p.text_primary))
-                                                .child("Disk Space Analyzer"),
+                                                .child(i18n::tr("nav.disk_analyzer")),
                                         )
                                         .child(
                                             div()
@@ -896,7 +896,7 @@ pub fn render_trash_view(
                             Button::new("trash-refresh")
                                 .with_size(Size::XSmall)
                                 .ghost()
-                                .label("Refresh")
+                                .label(i18n::tr("common.refresh"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.refresh_trash_items(cx);
                                 })),
@@ -1021,7 +1021,7 @@ pub fn render_trash_view(
                                     Button::new(("trash-restore", i))
                                         .with_size(Size::XSmall)
                                         .ghost()
-                                        .label("Restore")
+                                        .label(i18n::tr("views.restore"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.restore_trash_item(
                                                 restore_id.clone(),
@@ -1034,7 +1034,7 @@ pub fn render_trash_view(
                                     Button::new(("trash-purge", i))
                                         .with_size(Size::XSmall)
                                         .danger()
-                                        .label("Delete")
+                                        .label(i18n::tr("common.delete"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.purge_trash_item(
                                                 purge_id.clone(),
@@ -1524,7 +1524,10 @@ fn render_details_rows(
             let local_path = entry.location.as_local_path().map(|path| path.to_path_buf());
             let is_cut = local_path.as_ref().is_some_and(|path| ws.is_path_cut(path));
             let is_dir = entry.is_dir();
-            let name: SharedString = entry.name.clone().into();
+            let name: SharedString = entry
+                .display_name(ws.settings.show_file_extensions)
+                .to_string()
+                .into();
             let modified: SharedString = format_timestamp(entry.modified_secs).into();
             let type_label: SharedString = entry.type_label.clone().into();
             let size_label: SharedString = match entry.size {
@@ -1924,7 +1927,10 @@ pub fn render_grid_view(
                                 let local_path = entry.location.as_local_path().map(PathBuf::from);
                                 let is_cut = local_path.as_ref().is_some_and(|path| ws.is_path_cut(path));
                                 let is_dir = entry.is_dir();
-                                let name: SharedString = entry.name.clone().into();
+                                let name: SharedString = entry
+                                    .display_name(ws.settings.show_file_extensions)
+                                    .to_string()
+                                    .into();
                                 let sub: SharedString = if is_dir {
                                     "Folder".into()
                                 } else if let Some(bytes) = entry.size {
@@ -2161,7 +2167,10 @@ fn render_grid_rows(
                     let local_path = entry.location.as_local_path().map(|path| path.to_path_buf());
                     let is_cut = local_path.as_ref().is_some_and(|path| ws.is_path_cut(path));
                     let is_dir = entry.is_dir();
-                    let name: SharedString = entry.name.clone().into();
+                    let name: SharedString = entry
+                        .display_name(ws.settings.show_file_extensions)
+                        .to_string()
+                        .into();
                     let sub: SharedString = if is_dir {
                         "Folder".into()
                     } else if let Some(bytes) = entry.size {
@@ -2647,7 +2656,10 @@ fn render_compact_rows(
             let is_hidden = entry.is_hidden();
             let local_path = entry.location.as_local_path().map(|path| path.to_path_buf());
             let is_cut = local_path.as_ref().is_some_and(|path| ws.is_path_cut(path));
-            let name: SharedString = entry.name.clone().into();
+            let name: SharedString = entry
+                .display_name(ws.settings.show_file_extensions)
+                .to_string()
+                .into();
             let size: SharedString = entry
                 .size
                 .map(|b| format_size(b, unit))
