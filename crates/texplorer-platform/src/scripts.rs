@@ -176,10 +176,35 @@ fn build_os_script_command(
 
         if in_terminal {
             let term = terminal_command.trim();
-            let mut c = if term.eq_ignore_ascii_case("wt.exe") || term.eq_ignore_ascii_case("wt") || term.is_empty() {
-                let mut wt = Command::new("cmd.exe");
-                wt.arg("/K");
-                wt
+            let wants_wt = term.eq_ignore_ascii_case("wt.exe")
+                || term.eq_ignore_ascii_case("wt")
+                || term.is_empty();
+            if wants_wt && crate::launch::windows_terminal_available() {
+                let mut wt = Command::new("wt.exe");
+                let wt_dir = crate::launch::normalize_terminal_dir(working_dir);
+                wt.raw_arg(crate::launch::format_wt_dir_args(&wt_dir));
+                wt.args(["--", "cmd.exe", "/K"]);
+                if lower.ends_with(".ps1") {
+                    wt.args([
+                        "powershell.exe",
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-File",
+                    ]);
+                    wt.arg(command.replace(';', "\\;"));
+                } else {
+                    wt.arg(command.replace(';', "\\;"));
+                }
+                for arg in args {
+                    wt.arg(arg.replace(';', "\\;"));
+                }
+                return wt;
+            }
+            let mut c = if wants_wt {
+                let mut cmd = Command::new("cmd.exe");
+                cmd.arg("/K");
+                cmd
             } else {
                 Command::new(term)
             };

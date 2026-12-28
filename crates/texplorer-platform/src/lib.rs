@@ -46,8 +46,8 @@ pub use elevation::is_elevated;
 pub use launch::{
     create_hardlink, create_symlink, delete_permanently, delete_permanently_batch,
     launch_executable_elevated, move_to_trash, open_in_editor, open_item, open_terminal_here,
-    open_with_dialog, reveal_in_windows_explorer, show_properties_dialog, spawn_as_desktop_user,
-    wait_for_process_exit,
+    open_with_dialog, reveal_in_windows_explorer, run_script_file, show_properties_dialog,
+    spawn_as_desktop_user, wait_for_process_exit,
 };
 pub use linux_desktop::{
     DesktopAppEntry, launch_with_desktop_app, list_gtk_bookmarks, list_open_with_apps,

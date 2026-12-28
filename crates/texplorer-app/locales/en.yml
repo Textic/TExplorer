@@ -145,6 +145,9 @@ sort:
 
 ctx:
   open: "Open"
+  run_script: "Run Script"
+  run_powershell: "Run with PowerShell"
+  run_as_admin: "Run as Administrator"
   browse_archive: "Browse Archive"
   open_with: "Open With..."
   quicklook: "QuickLook Preview"
@@ -283,6 +286,7 @@ settings:
   show_brand_title: "Window Brand Title"
   show_hidden_files: "Show Hidden Files by Default"
   show_file_extensions: "Show File Extensions"
+  show_file_extensions_desc: "Display trailing extensions like .txt, .log, or .ps1 at the end of file names."
   show_sidebar: "Left Sidebar"
   show_inspector: "Right Inspector Panel"
   file_list_scrollbar: "File Panel Scrollbar"

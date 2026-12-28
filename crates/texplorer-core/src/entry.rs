@@ -66,6 +66,18 @@ impl FileEntry {
     pub fn is_symlink(&self) -> bool {
         self.flags.contains(EntryFlags::IS_SYMLINK)
     }
+
+    /// Returns the display label for the file list, optionally hiding the trailing extension when
+    /// `show_extensions` is `false`. Directories and dotfiles (e.g. `.gitignore`) are never stripped.
+    pub fn display_name(&self, show_extensions: bool) -> &str {
+        if show_extensions || self.is_dir() {
+            return &self.name;
+        }
+        match self.name.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => stem,
+            _ => &self.name,
+        }
+    }
 }
 
 /// Display layout mode for a file pane.
@@ -483,5 +495,19 @@ mod tests {
             asc_names,
             vec!["oldest_file.txt", "old_folder", "mid_folder", "newest_file.zip"]
         );
+    }
+
+    #[test]
+    fn display_name_respects_show_extensions_toggle() {
+        let log_file = dummy_entry("sync.log", false, Some(100), 1);
+        let tar_gz = dummy_entry("backup.tar.gz", false, Some(100), 1);
+        let dotfile = dummy_entry(".gitignore", false, Some(10), 1);
+        let folder = dummy_entry("release.v1.4", true, None, 1);
+
+        assert_eq!(log_file.display_name(true), "sync.log");
+        assert_eq!(log_file.display_name(false), "sync");
+        assert_eq!(tar_gz.display_name(false), "backup.tar");
+        assert_eq!(dotfile.display_name(false), ".gitignore");
+        assert_eq!(folder.display_name(false), "release.v1.4");
     }
 }

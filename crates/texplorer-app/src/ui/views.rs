@@ -1526,7 +1526,10 @@ fn render_details_rows(
             let local_path = entry.location.as_local_path().map(|path| path.to_path_buf());
             let is_cut = local_path.as_ref().is_some_and(|path| ws.is_path_cut(path));
             let is_dir = entry.is_dir();
-            let name: SharedString = entry.name.clone().into();
+            let name: SharedString = entry
+                .display_name(ws.settings.show_file_extensions)
+                .to_string()
+                .into();
             let modified: SharedString = format_timestamp(entry.modified_secs, date_format).into();
             let type_label: SharedString = entry.type_label.clone().into();
             let size_label: SharedString = match entry.size {
@@ -1926,7 +1929,10 @@ pub fn render_grid_view(
                                 let local_path = entry.location.as_local_path().map(PathBuf::from);
                                 let is_cut = local_path.as_ref().is_some_and(|path| ws.is_path_cut(path));
                                 let is_dir = entry.is_dir();
-                                let name: SharedString = entry.name.clone().into();
+                                let name: SharedString = entry
+                                    .display_name(ws.settings.show_file_extensions)
+                                    .to_string()
+                                    .into();
                                 let sub: SharedString = if is_dir {
                                     "Folder".into()
                                 } else if let Some(bytes) = entry.size {
@@ -2163,7 +2169,10 @@ fn render_grid_rows(
                     let local_path = entry.location.as_local_path().map(|path| path.to_path_buf());
                     let is_cut = local_path.as_ref().is_some_and(|path| ws.is_path_cut(path));
                     let is_dir = entry.is_dir();
-                    let name: SharedString = entry.name.clone().into();
+                    let name: SharedString = entry
+                        .display_name(ws.settings.show_file_extensions)
+                        .to_string()
+                        .into();
                     let sub: SharedString = if is_dir {
                         "Folder".into()
                     } else if let Some(bytes) = entry.size {
@@ -2649,7 +2658,10 @@ fn render_compact_rows(
             let is_hidden = entry.is_hidden();
             let local_path = entry.location.as_local_path().map(|path| path.to_path_buf());
             let is_cut = local_path.as_ref().is_some_and(|path| ws.is_path_cut(path));
-            let name: SharedString = entry.name.clone().into();
+            let name: SharedString = entry
+                .display_name(ws.settings.show_file_extensions)
+                .to_string()
+                .into();
             let size: SharedString = entry
                 .size
                 .map(|b| format_size(b, unit))
