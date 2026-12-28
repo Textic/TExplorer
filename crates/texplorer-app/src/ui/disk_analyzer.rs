@@ -1432,6 +1432,7 @@ fn render_tree_rows(
     let p = ws.palette();
     let anim = ws.animation_mode(cx);
     let unit = ws.settings.size_unit;
+    let date_format = ws.settings.date_format;
     let da = &ws.disk_analyzer;
     let tree_version = da.tree_version;
     let Some(tree) = &da.tree else {
@@ -1518,7 +1519,7 @@ fn render_tree_rows(
             } else {
                 "—".into()
             };
-            let mod_label: SharedString = format_timestamp(node.modified_ts).into();
+            let mod_label: SharedString = format_timestamp(node.modified_ts, date_format).into();
             let is_hidden = node.is_hidden_or_system();
 
             let row_bg = if is_selected {
@@ -2385,6 +2386,7 @@ fn render_top_file_rows(
 ) -> Vec<impl IntoElement + use<>> {
     let p = ws.palette();
     let unit = ws.settings.size_unit;
+    let date_format = ws.settings.date_format;
     let da = &ws.disk_analyzer;
     let Some(tree) = &da.tree else {
         return Vec::new();
@@ -2411,7 +2413,7 @@ fn render_top_file_rows(
             let name_ss = SharedString::new(Arc::clone(&node.name));
             let size_ss: SharedString = format_size(node.logical_size, unit).into();
             let alloc_ss: SharedString = format_size(node.allocated_size, unit).into();
-            let mod_ss: SharedString = format_timestamp(node.modified_ts).into();
+            let mod_ss: SharedString = format_timestamp(node.modified_ts, date_format).into();
             let rank_ss: SharedString = format!("{}", ix + 1).into();
 
             Some(

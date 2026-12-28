@@ -259,6 +259,7 @@ pub fn render_conflict_modal(
     let p = ws.palette();
     let anim = ws.animation_mode(cx);
     let unit = ws.settings.size_unit;
+    let date_format = ws.settings.date_format;
     let apply_all = ws.conflict_apply_to_all;
 
     let item_name: SharedString = prompt
@@ -278,8 +279,8 @@ pub fn render_conflict_modal(
     } else {
         format_size(prompt.dest_size, unit).into()
     };
-    let src_time: SharedString = format_timestamp(prompt.source_modified_secs).into();
-    let dst_time: SharedString = format_timestamp(prompt.dest_modified_secs).into();
+    let src_time: SharedString = format_timestamp(prompt.source_modified_secs, date_format).into();
+    let dst_time: SharedString = format_timestamp(prompt.dest_modified_secs, date_format).into();
 
     div()
         .id("conflict-modal-overlay")

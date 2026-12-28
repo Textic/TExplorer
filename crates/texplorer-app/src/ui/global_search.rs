@@ -492,6 +492,7 @@ fn render_search_result_rows(
 ) -> Vec<gpui_kit::AnyElement> {
     let p = ws.palette();
     let unit = ws.settings.size_unit;
+    let date_format = ws.settings.date_format;
     let mut visible_items = Vec::with_capacity(range.len());
     if let Some(state) = ws.global_search.as_ref() {
         let selected_idx = state.selected_idx;
@@ -524,7 +525,7 @@ fn render_search_result_rows(
                 Some(bytes) => format_size(bytes, unit).into(),
                 None => "Folder".into(),
             };
-            let mod_label: SharedString = format_timestamp(entry.modified_secs).into();
+            let mod_label: SharedString = format_timestamp(entry.modified_secs, date_format).into();
             let loc_open = entry.location.clone();
             let is_dir = entry.is_dir();
             let reveal_path = entry.location.as_local_path().map(|path| path.to_path_buf());
