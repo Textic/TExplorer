@@ -158,8 +158,10 @@ accent = "#89b4fa"
 text_primary = "#cdd6f4"
 
 [layout]
+date_format = "iso"               # iso | dmy | mdy | auto
 default_view_mode = "details"     # details | grid | compact
 default_group_by = "none"         # none | type | date_modified
+show_file_extensions = true
 show_sidebar = true
 show_inspector = true
 show_file_list_scrollbar = true   # Draggable vertical scrollbar in Details/Grid/Compact/Trash
