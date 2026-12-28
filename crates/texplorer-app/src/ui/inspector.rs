@@ -41,6 +41,7 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
     let p = ws.palette();
     let anim = ws.animation_mode(cx);
     let unit = ws.settings.size_unit;
+    let date_format = ws.settings.date_format;
     let active_pane = ws.active_tab().map(|t| t.model.active_pane_ref());
     let primary = active_pane.and_then(|pane| pane.primary_selected_entry()).cloned();
     let sel_count = active_pane.map(|pane| pane.selection.len()).unwrap_or(0);
@@ -131,8 +132,10 @@ pub fn render_inspector(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl
                     .map(|b| format_size(b, unit))
                     .unwrap_or_else(|| tr("inspector.folder").to_string())
                     .into();
-                let modified_str: SharedString = format_timestamp(entry.modified_secs).into();
-                let created_str: SharedString = format_timestamp(entry.created_secs).into();
+                let modified_str: SharedString =
+                    format_timestamp(entry.modified_secs, date_format).into();
+                let created_str: SharedString =
+                    format_timestamp(entry.created_secs, date_format).into();
                 let local_path = entry.location.as_local_path().map(|path| path.to_path_buf());
                 let is_dir = entry.is_dir();
                 let is_local_file = local_path.is_some() && !is_dir;

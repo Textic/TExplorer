@@ -16,7 +16,7 @@ use gpui_kit::{
     div, prelude::*, px, relative,
 };
 use texplorer_core::{
-    AccentPreset, AnimationMode, IconStyle, PaneSide, QuickAccessItem, ShortcutAction,
+    AccentPreset, AnimationMode, DateFormat, IconStyle, PaneSide, QuickAccessItem, ShortcutAction,
     ShortcutGroup, ShortcutPreset, SidebarSection, SizeUnit, ThemePreset, ViewMode, WindowBackdrop,
     format_shortcut_display,
 };
@@ -26,7 +26,8 @@ use uuid::Uuid;
 
 use crate::i18n;
 use crate::theme::{
-    Palette, RADIUS_CONTROL, RADIUS_ROW, full_hit_input, known_folder_icon, soft_tint, solid,
+    Palette, RADIUS_CONTROL, RADIUS_ROW, full_hit_input, known_folder_icon, resolve_date_format,
+    soft_tint, solid,
 };
 use crate::ui::motion::{animate_backdrop, animate_live_progress, animate_modal_card, animate_spinner};
 use crate::ui::network::{
@@ -1592,6 +1593,76 @@ fn render_settings_card(
                                     p,
                                     cx.listener(|this, _, _, cx| {
                                         this.set_size_unit(SizeUnit::Decimal, cx);
+                                    }),
+                                )),
+                        ),
+                )
+                // Date format
+                .child(
+                    v_flex()
+                        .p_3()
+                        .gap_2()
+                        .border_b_1()
+                        .border_color(solid(p.border_subtle))
+                        .child(setting_label_shared(
+                            i18n::tr("settings.date_format"),
+                            if ws.settings.date_format == DateFormat::Auto {
+                                let resolved_lbl = match resolve_date_format(DateFormat::Auto) {
+                                    DateFormat::Dmy => i18n::tr("settings.date_format_dmy"),
+                                    DateFormat::Mdy => i18n::tr("settings.date_format_mdy"),
+                                    DateFormat::Iso | DateFormat::Auto => {
+                                        i18n::tr("settings.date_format_iso")
+                                    }
+                                };
+                                rust_i18n::t!(
+                                    "settings.date_format_auto_desc",
+                                    resolved = resolved_lbl
+                                )
+                                .to_string()
+                                .into()
+                            } else {
+                                i18n::tr("settings.date_format_desc").into()
+                            },
+                            p,
+                        ))
+                        .child(
+                            h_flex()
+                                .flex_wrap()
+                                .gap_1p5()
+                                .child(choice_pill(
+                                    "date-fmt-auto",
+                                    i18n::tr("settings.date_format_auto"),
+                                    ws.settings.date_format == DateFormat::Auto,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.set_date_format(DateFormat::Auto, cx);
+                                    }),
+                                ))
+                                .child(choice_pill(
+                                    "date-fmt-iso",
+                                    i18n::tr("settings.date_format_iso"),
+                                    ws.settings.date_format == DateFormat::Iso,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.set_date_format(DateFormat::Iso, cx);
+                                    }),
+                                ))
+                                .child(choice_pill(
+                                    "date-fmt-dmy",
+                                    i18n::tr("settings.date_format_dmy"),
+                                    ws.settings.date_format == DateFormat::Dmy,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.set_date_format(DateFormat::Dmy, cx);
+                                    }),
+                                ))
+                                .child(choice_pill(
+                                    "date-fmt-mdy",
+                                    i18n::tr("settings.date_format_mdy"),
+                                    ws.settings.date_format == DateFormat::Mdy,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.set_date_format(DateFormat::Mdy, cx);
                                     }),
                                 )),
                         ),

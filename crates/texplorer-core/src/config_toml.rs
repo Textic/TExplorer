@@ -9,7 +9,8 @@ use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value as TomlVal
 use crate::entry::{KnownFolderKind, ViewMode};
 use crate::network::NetworkConnection;
 use crate::settings::{
-    AccentPreset, AnimationMode, AppSettings, IconStyle, QuickAccessItem, SidebarSection, SizeUnit,
+    AccentPreset, AnimationMode, AppSettings, DateFormat, IconStyle, QuickAccessItem,
+    SidebarSection, SizeUnit,
     ThemePreset, WindowBackdrop,
 };
 
@@ -539,6 +540,7 @@ struct TomlConfigDocument {
     radius: Option<u8>,
     row_radius: Option<u8>,
     size_unit: Option<SizeUnit>,
+    date_format: Option<DateFormat>,
     default_view_mode: Option<ViewMode>,
     default_group_by: Option<GroupBy>,
     show_tabs: Option<bool>,
@@ -612,6 +614,7 @@ struct TomlAppearance {
 #[serde(default)]
 struct TomlLayout {
     size_unit: Option<SizeUnit>,
+    date_format: Option<DateFormat>,
     #[serde(alias = "view_mode")]
     default_view_mode: Option<ViewMode>,
     #[serde(alias = "group_by")]
@@ -723,6 +726,7 @@ pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
     if let Some(v) = doc.radius { s.radius = v; }
     if let Some(v) = doc.row_radius { s.row_radius = v; }
     if let Some(v) = doc.size_unit { s.size_unit = v; }
+    if let Some(v) = doc.date_format { s.date_format = v; }
     if let Some(v) = doc.default_view_mode { s.default_view_mode = v; }
     if let Some(v) = doc.default_group_by { s.default_group_by = v; }
     if let Some(v) = doc.show_tabs { s.show_tabs = v; }
@@ -796,6 +800,7 @@ pub fn parse_config_toml(raw: &str) -> Result<AppSettings, String> {
 
     if let Some(l) = doc.layout {
         if let Some(v) = l.size_unit { s.size_unit = v; }
+        if let Some(v) = l.date_format { s.date_format = v; }
         if let Some(v) = l.default_view_mode { s.default_view_mode = v; }
         if let Some(v) = l.default_group_by { s.default_group_by = v; }
         if let Some(v) = l.show_tabs { s.show_tabs = v; }
@@ -1015,6 +1020,7 @@ fn apply_settings_to_toml_doc(doc: &mut DocumentMut, s: &AppSettings) {
     {
         let t = ensure_table(doc, "layout");
         t["size_unit"] = toml_edit::value(s.size_unit.as_toml_str());
+        t["date_format"] = toml_edit::value(s.date_format.as_toml_str());
         t["default_view_mode"] = toml_edit::value(s.default_view_mode.as_toml_str());
         t["default_group_by"] = toml_edit::value(s.default_group_by.as_toml_str());
         t["show_tabs"] = toml_edit::value(s.show_tabs);
@@ -1225,6 +1231,8 @@ row_radius = 6
 [layout]
 # size_unit: "binary" (KiB/MiB/GiB) | "decimal" (KB/MB/GB)
 size_unit = "binary"
+# date_format: "iso" (YYYY-MM-DD) | "dmy" (DD/MM/YYYY) | "mdy" (MM/DD/YYYY) | "auto"
+date_format = "iso"
 # default_view_mode: "details" | "grid" | "compact"
 default_view_mode = "details"
 # default_group_by: "none" | "type" | "date_modified"

@@ -53,6 +53,7 @@ pub fn render_quicklook_modal(
     let p = ws.palette();
     let anim = ws.animation_mode(cx);
     let unit = ws.settings.size_unit;
+    let date_format = ws.settings.date_format;
     let (icon, icon_hex) = file_kind_visual(entry.kind, p);
     let name: SharedString = entry.name.clone().into();
     let is_dir = entry.is_dir();
@@ -233,7 +234,7 @@ pub fn render_quicklook_modal(
                                 .size
                                 .map(|b| format_size(b, unit))
                                 .unwrap_or_else(|| entry.type_label.clone()),
-                            format_timestamp(entry.modified_secs)
+                            format_timestamp(entry.modified_secs, date_format)
                         )),
                 )
                 .when_some(video_err, |el, err_msg| {
