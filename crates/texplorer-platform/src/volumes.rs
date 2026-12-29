@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(any(not(target_os = "linux"), test))]
 use texplorer_core::DriveKind;
@@ -720,6 +720,485 @@ pub fn unlock_and_mount_luks(_device: &str, _passphrase: &str) -> Result<Option<
     Err("LUKS encrypted volume unlocking is supported on Linux only.".to_string())
 }
 
+/// Result of ejecting a removable volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EjectOutcome {
+    /// Volume was unmounted and powered off / media ejected.
+    Ejected,
+    /// Volume was safely unmounted (power-off skipped or unsupported, e.g. another partition is still mounted).
+    Unmounted,
+}
+
+/// Result of invoking volume formatting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FormatVolumeOutcome {
+    /// Native OS format completed.
+    Formatted,
+    /// User cancelled the native format dialog.
+    Cancelled,
+    /// Launched an external system disk utility (e.g. `gnome-disks`, `partitionmanager`).
+    LaunchedTool(String),
+}
+
+/// Extracts an ASCII uppercase drive letter from Windows paths such as `E:\`, `e:/sub`, or `\\?\E:\`.
+#[cfg(any(target_os = "windows", test))]
+fn parse_windows_drive_letter(path: &Path) -> Option<char> {
+    let raw = path.to_string_lossy();
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    let bytes = stripped.as_bytes();
+    if bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes.len() == 2 || bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        Some((bytes[0] as char).to_ascii_uppercase())
+    } else {
+        None
+    }
+}
+
+/// Converts a Windows drive letter path (`A:\`..`Z:\`) to the 0-based index expected by `SHFormatDrive`.
+#[cfg(any(target_os = "windows", test))]
+fn parse_windows_drive_index(path: &Path) -> Option<u32> {
+    parse_windows_drive_letter(path).map(|c| (c as u8 - b'A') as u32)
+}
+
+/// Returns `true` when `path` is equal to or nested inside `volume_root` without false prefix matches
+/// (e.g. `/media/user/USB2` does not match `/media/user/USB`, and `e:\docs` matches `E:\`).
+pub fn path_is_within_volume(path: &Path, volume_root: &Path) -> bool {
+    #[cfg(any(target_os = "windows", test))]
+    {
+        let raw_root = volume_root.to_string_lossy();
+        let stripped_root = raw_root.strip_prefix(r"\\?\").unwrap_or(&raw_root);
+        if stripped_root.len() <= 3
+            && let Some(vol_letter) = parse_windows_drive_letter(volume_root)
+        {
+            return parse_windows_drive_letter(path) == Some(vol_letter);
+        }
+    }
+    path.starts_with(volume_root)
+}
+
+/// Derives the parent whole-disk device path from a Linux partition node (e.g. `/dev/sdb1` -> `/dev/sdb`,
+/// `/dev/mmcblk0p1` -> `/dev/mmcblk0`, `/dev/nvme0n1p2` -> `/dev/nvme0n1`).
+#[cfg(any(target_os = "linux", test))]
+fn parent_block_device(device: &str) -> Option<String> {
+    let rest = device.strip_prefix("/dev/")?;
+    if rest.is_empty() {
+        return None;
+    }
+    if rest.starts_with("nvme") || rest.starts_with("mmcblk") || rest.starts_with("loop") {
+        let trimmed = rest.trim_end_matches(|c: char| c.is_ascii_digit());
+        if trimmed.len() < rest.len()
+            && let Some(base) = trimmed.strip_suffix('p')
+            && base.bytes().last().is_some_and(|b| b.is_ascii_digit())
+        {
+            return Some(format!("/dev/{base}"));
+        }
+        return Some(device.to_string());
+    }
+    let trimmed = rest.trim_end_matches(|c: char| c.is_ascii_digit());
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(format!("/dev/{trimmed}"))
+    }
+}
+
+/// Finds the device string in `/proc/mounts` contents matching `mount_point` exactly.
+#[cfg(any(target_os = "linux", test))]
+fn find_device_for_mount(mounts_content: &str, mount_point: &Path) -> Option<String> {
+    let target = mount_point.to_str()?;
+    for line in mounts_content.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(dev_raw) = parts.next() else {
+            continue;
+        };
+        let Some(mount_raw) = parts.next() else {
+            continue;
+        };
+        let mp = linux_mounts::unescape_proc_mount_field(mount_raw);
+        if mp == target {
+            return Some(linux_mounts::unescape_proc_mount_field(dev_raw));
+        }
+    }
+    None
+}
+
+/// Returns `true` if `/proc/mounts` lists any other mounted partition belonging to `parent_dev`.
+#[cfg(any(target_os = "linux", test))]
+fn has_other_mounted_partition(mounts_content: &str, parent_dev: &str, excluded_dev: &str) -> bool {
+    for line in mounts_content.lines() {
+        let Some(dev_raw) = line.split_whitespace().next() else {
+            continue;
+        };
+        let dev = linux_mounts::unescape_proc_mount_field(dev_raw);
+        if dev == excluded_dev || !dev.starts_with("/dev/") {
+            continue;
+        }
+        if parent_block_device(&dev).as_deref() == Some(parent_dev) {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn find_in_path(bin: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path_env = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_env) {
+        let candidate = dir.join(bin);
+        if let Ok(meta) = std::fs::metadata(&candidate)
+            && meta.is_file()
+            && meta.permissions().mode() & 0o111 != 0
+        {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Returns the name of the first supported GUI disk utility found in `PATH` on Linux
+/// (currently `gnome-disks` or `partitionmanager`), or `None` if unavailable.
+#[cfg(target_os = "linux")]
+pub fn available_format_tool() -> Option<&'static str> {
+    const TOOLS: &[&str] = &["gnome-disks", "partitionmanager"];
+    TOOLS.iter().copied().find(|tool| find_in_path(tool).is_some())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn available_format_tool() -> Option<&'static str> {
+    None
+}
+
+/// Returns `true` when formatting a removable volume is supported on this machine.
+/// Always `true` on Windows (`SHFormatDrive`); on Linux, only when a supported GUI disk
+/// utility (`gnome-disks` or `partitionmanager`) is present in `PATH`.
+pub fn supports_volume_format() -> bool {
+    if cfg!(target_os = "windows") {
+        true
+    } else if cfg!(target_os = "linux") {
+        available_format_tool().is_some()
+    } else {
+        false
+    }
+}
+
+/// Safely ejects a removable volume (Windows: lock, dismount, and eject media;
+/// Linux: `udisksctl unmount` + `udisksctl power-off`, with `gio mount -e` fallback).
+#[cfg(target_os = "windows")]
+pub fn eject_volume(root_path: &Path) -> Result<EjectOutcome, String> {
+    use std::time::Duration;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, GENERIC_READ, GENERIC_WRITE,
+        GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+
+    // Win32 CTL_CODE constants (avoids adding Win32_System_Ioctl feature).
+    const FSCTL_LOCK_VOLUME: u32 = 0x0009_0018;
+    const FSCTL_DISMOUNT_VOLUME: u32 = 0x0009_0020;
+    const IOCTL_STORAGE_MEDIA_REMOVAL: u32 = 0x002D_4804;
+    const IOCTL_STORAGE_EJECT_MEDIA: u32 = 0x002D_4808;
+    const ERROR_INVALID_FUNCTION: u32 = 1;
+
+    #[repr(C)]
+    struct PreventMediaRemoval {
+        prevent_media_removal: u8,
+    }
+
+    let letter = parse_windows_drive_letter(root_path)
+        .ok_or_else(|| format!("Cannot eject \"{}\": not a valid drive letter.", root_path.display()))?;
+    let dev_path = format!(r"\\.\{letter}:");
+    let wide_dev: Vec<u16> = dev_path.encode_utf16().chain(std::iter::once(0)).collect();
+
+    let open_volume = |access: u32| -> HANDLE {
+        unsafe {
+            CreateFileW(
+                wide_dev.as_ptr(),
+                access,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            )
+        }
+    };
+
+    let mut handle = open_volume(GENERIC_READ | GENERIC_WRITE);
+    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+        let err = unsafe { GetLastError() };
+        if err == ERROR_ACCESS_DENIED {
+            handle = open_volume(GENERIC_READ);
+        }
+        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+            let open_err = unsafe { GetLastError() };
+            return Err(format!("Failed to open drive {letter}: (error {open_err})."));
+        }
+    }
+
+    struct HandleGuard(HANDLE);
+    impl Drop for HandleGuard {
+        fn drop(&mut self) {
+            unsafe {
+                // Closing the handle automatically releases any FSCTL_LOCK_VOLUME lock.
+                CloseHandle(self.0);
+            }
+        }
+    }
+    let _guard = HandleGuard(handle);
+
+    let mut bytes_returned: u32 = 0;
+    let mut locked = false;
+    let mut last_lock_err: u32 = 0;
+    for attempt in 0..4 {
+        let ok = unsafe {
+            DeviceIoControl(
+                handle,
+                FSCTL_LOCK_VOLUME,
+                std::ptr::null(),
+                0,
+                std::ptr::null_mut(),
+                0,
+                &mut bytes_returned,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok != 0 {
+            locked = true;
+            break;
+        }
+        last_lock_err = unsafe { GetLastError() };
+        if attempt < 3 {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+    if !locked {
+        if last_lock_err == ERROR_ACCESS_DENIED || last_lock_err == ERROR_SHARING_VIOLATION {
+            return Err(format!(
+                "Drive {letter}: is currently in use. Close any open files or apps using it and try again."
+            ));
+        }
+        return Err(format!(
+            "Could not lock drive {letter}: for safe removal (error {last_lock_err})."
+        ));
+    }
+
+    let dismount_ok = unsafe {
+        DeviceIoControl(
+            handle,
+            FSCTL_DISMOUNT_VOLUME,
+            std::ptr::null(),
+            0,
+            std::ptr::null_mut(),
+            0,
+            &mut bytes_returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if dismount_ok == 0 {
+        let err = unsafe { GetLastError() };
+        return Err(format!("Failed to dismount drive {letter}: (error {err})."));
+    }
+
+    // Best effort: clear media removal lock before issuing eject.
+    let allow_removal = PreventMediaRemoval {
+        prevent_media_removal: 0,
+    };
+    let _ = unsafe {
+        DeviceIoControl(
+            handle,
+            IOCTL_STORAGE_MEDIA_REMOVAL,
+            (&allow_removal as *const PreventMediaRemoval).cast(),
+            std::mem::size_of::<PreventMediaRemoval>() as u32,
+            std::ptr::null_mut(),
+            0,
+            &mut bytes_returned,
+            std::ptr::null_mut(),
+        )
+    };
+
+    let eject_ok = unsafe {
+        DeviceIoControl(
+            handle,
+            IOCTL_STORAGE_EJECT_MEDIA,
+            std::ptr::null(),
+            0,
+            std::ptr::null_mut(),
+            0,
+            &mut bytes_returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if eject_ok == 0 {
+        let err = unsafe { GetLastError() };
+        if err == ERROR_INVALID_FUNCTION {
+            return Ok(EjectOutcome::Unmounted);
+        }
+        return Err(format!("Failed to eject drive {letter}: (error {err})."));
+    }
+
+    Ok(EjectOutcome::Ejected)
+}
+
+#[cfg(target_os = "linux")]
+pub fn eject_volume(root_path: &Path) -> Result<EjectOutcome, String> {
+    use std::process::Command;
+
+    if root_path == Path::new("/") {
+        return Err("Cannot eject the root filesystem.".to_string());
+    }
+
+    let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+    let device = find_device_for_mount(&mounts, root_path);
+
+    if let Some(udisksctl) = find_in_path("udisksctl")
+        && let Some(dev) = device.as_deref()
+        && dev.starts_with("/dev/")
+    {
+        let unmount_out = Command::new(&udisksctl)
+            .args(["unmount", "--no-user-interaction", "-b", dev])
+            .output()
+            .map_err(|e| format!("Failed to run udisksctl unmount: {e}"))?;
+        if !unmount_out.status.success() {
+            let stderr = String::from_utf8_lossy(&unmount_out.stderr);
+            let msg = stderr.trim();
+            return Err(if msg.is_empty() {
+                format!("Failed to unmount {dev}.")
+            } else {
+                msg.to_string()
+            });
+        }
+
+        let mounts_after = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+        if let Some(parent) = parent_block_device(dev)
+            && !has_other_mounted_partition(&mounts_after, &parent, dev)
+        {
+            let power_out = Command::new(&udisksctl)
+                .args(["power-off", "--no-user-interaction", "-b", &parent])
+                .output();
+            if let Ok(out) = power_out
+                && out.status.success()
+            {
+                return Ok(EjectOutcome::Ejected);
+            }
+        }
+        return Ok(EjectOutcome::Unmounted);
+    }
+
+    if let Some(gio) = find_in_path("gio") {
+        let out = Command::new(gio)
+            .args(["mount", "-e"])
+            .arg(root_path)
+            .output()
+            .map_err(|e| format!("Failed to run gio mount -e: {e}"))?;
+        if out.status.success() {
+            return Ok(EjectOutcome::Ejected);
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let msg = stderr.trim();
+        return Err(if msg.is_empty() {
+            format!("Failed to eject \"{}\".", root_path.display())
+        } else {
+            msg.to_string()
+        });
+    }
+
+    Err("Install udisks2 (udisksctl) or glib2 (gio) to eject drives on Linux.".to_string())
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "linux")))]
+pub fn eject_volume(_root_path: &Path) -> Result<EjectOutcome, String> {
+    Err("Ejecting drives is supported on Windows and Linux only.".to_string())
+}
+
+/// Opens the native OS formatting dialog (Windows `SHFormatDrive`) or launches an available
+/// system disk utility on Linux (`gnome-disks` / `partitionmanager`).
+#[cfg(target_os = "windows")]
+pub fn format_volume(root_path: &Path) -> Result<FormatVolumeOutcome, String> {
+    use std::ffi::c_void;
+    use windows::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+
+    const SHFMT_ID_DEFAULT: u32 = 0xFFFF;
+    const SHFMT_ERROR: u32 = 0xFFFF_FFFF;
+    const SHFMT_CANCEL: u32 = 0xFFFF_FFFE;
+    const SHFMT_NOFORMAT: u32 = 0xFFFF_FFFD;
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHFormatDrive(hwnd: *mut c_void, drive: u32, fmt_id: u32, options: u32) -> u32;
+    }
+
+    let drive_index = parse_windows_drive_index(root_path).ok_or_else(|| {
+        format!(
+            "Cannot format \"{}\": not a valid drive letter.",
+            root_path.display()
+        )
+    })?;
+
+    let com_inited = unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok()
+    };
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe {
+                    CoUninitialize();
+                }
+            }
+        }
+    }
+    let _com_guard = ComGuard(com_inited);
+
+    let rc = unsafe { SHFormatDrive(std::ptr::null_mut(), drive_index, SHFMT_ID_DEFAULT, 0) };
+    match rc {
+        SHFMT_CANCEL => Ok(FormatVolumeOutcome::Cancelled),
+        SHFMT_NOFORMAT => Err("This drive cannot be formatted.".to_string()),
+        SHFMT_ERROR => Err("Formatting failed or was aborted.".to_string()),
+        _ => Ok(FormatVolumeOutcome::Formatted),
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn format_volume(root_path: &Path) -> Result<FormatVolumeOutcome, String> {
+    use std::process::{Command, Stdio};
+
+    let tool = available_format_tool().ok_or_else(|| {
+        "No supported disk utility found (install gnome-disks or partitionmanager).".to_string()
+    })?;
+    let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+    let device = find_device_for_mount(&mounts, root_path);
+
+    let mut cmd = Command::new(tool);
+    if tool == "gnome-disks"
+        && let Some(dev) = device.as_deref()
+        && dev.starts_with("/dev/")
+    {
+        cmd.args(["--block-device", dev, "--format-device"]);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed to launch {tool}: {e}"))?;
+
+    Ok(FormatVolumeOutcome::LaunchedTool(tool.to_string()))
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "linux")))]
+pub fn format_volume(_root_path: &Path) -> Result<FormatVolumeOutcome, String> {
+    Err("Formatting volumes is supported on Windows and Linux only.".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -801,5 +1280,74 @@ mod tests {
         );
         assert_eq!(linux_mounts::label_for_mount("/"), "Root");
         assert_eq!(linux_mounts::label_for_mount("/mnt/games"), "games");
+    }
+
+    #[test]
+    fn parses_windows_drive_letters_and_indices() {
+        assert_eq!(parse_windows_drive_letter(Path::new(r"E:\")), Some('E'));
+        assert_eq!(parse_windows_drive_letter(Path::new(r"e:\docs")), Some('E'));
+        assert_eq!(parse_windows_drive_letter(Path::new(r"\\?\D:\")), Some('D'));
+        assert_eq!(parse_windows_drive_letter(Path::new("A:")), Some('A'));
+        assert_eq!(parse_windows_drive_letter(Path::new("/media/usb")), None);
+        assert_eq!(parse_windows_drive_letter(Path::new("foo:bar")), None);
+        assert_eq!(parse_windows_drive_index(Path::new(r"A:\")), Some(0));
+        assert_eq!(parse_windows_drive_index(Path::new(r"e:\")), Some(4));
+        assert_eq!(parse_windows_drive_index(Path::new(r"Z:\")), Some(25));
+    }
+
+    #[test]
+    fn matches_paths_within_volume_without_prefix_false_positives() {
+        assert!(path_is_within_volume(
+            Path::new("/media/user/USB"),
+            Path::new("/media/user/USB")
+        ));
+        assert!(path_is_within_volume(
+            Path::new("/media/user/USB/folder"),
+            Path::new("/media/user/USB")
+        ));
+        assert!(!path_is_within_volume(
+            Path::new("/media/user/USB2/folder"),
+            Path::new("/media/user/USB")
+        ));
+        assert!(path_is_within_volume(
+            Path::new(r"e:\photos\trip"),
+            Path::new(r"E:\")
+        ));
+        assert!(!path_is_within_volume(
+            Path::new(r"D:\photos"),
+            Path::new(r"E:\")
+        ));
+    }
+
+    #[test]
+    fn resolves_linux_parent_block_device_and_mounts() {
+        assert_eq!(parent_block_device("/dev/sdb1").as_deref(), Some("/dev/sdb"));
+        assert_eq!(parent_block_device("/dev/sdc12").as_deref(), Some("/dev/sdc"));
+        assert_eq!(parent_block_device("/dev/sdb").as_deref(), Some("/dev/sdb"));
+        assert_eq!(
+            parent_block_device("/dev/mmcblk0p1").as_deref(),
+            Some("/dev/mmcblk0")
+        );
+        assert_eq!(
+            parent_block_device("/dev/nvme0n1p2").as_deref(),
+            Some("/dev/nvme0n1")
+        );
+        assert_eq!(
+            parent_block_device("/dev/loop0p1").as_deref(),
+            Some("/dev/loop0")
+        );
+        assert_eq!(parent_block_device("/dev/loop0").as_deref(), Some("/dev/loop0"));
+
+        let mounts = "\
+/dev/sda1 / ext4 rw,relatime 0 0\n\
+/dev/sdb1 /media/user/My\\040USB vfat rw,nosuid 0 0\n\
+/dev/sdb2 /media/user/Backup ext4 rw,nosuid 0 0\n";
+        assert_eq!(
+            find_device_for_mount(mounts, Path::new("/media/user/My USB")).as_deref(),
+            Some("/dev/sdb1")
+        );
+        assert!(find_device_for_mount(mounts, Path::new("/media/user/Missing")).is_none());
+        assert!(has_other_mounted_partition(mounts, "/dev/sdb", "/dev/sdb1"));
+        assert!(!has_other_mounted_partition(mounts, "/dev/sda", "/dev/sda1"));
     }
 }

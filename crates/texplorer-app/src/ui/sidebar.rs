@@ -11,9 +11,10 @@ use gpui_kit::{
     div, prelude::*, px,
 };
 use texplorer_core::{
-    AnimationMode, Location, NetworkConnection, NetworkProtocol, QuickAccessItem, SidebarSection,
-    smb_path_matches_share,
+    AnimationMode, DriveKind, Location, NetworkConnection, NetworkProtocol, QuickAccessItem,
+    SidebarSection, smb_path_matches_share,
 };
+use texplorer_platform::path_is_within_volume;
 use uuid::Uuid;
 
 use crate::i18n;
@@ -804,10 +805,7 @@ fn render_drives_section(
                 .children(ws.volumes.iter().enumerate().map(|(i, vol)| {
                 let target = Location::local(&vol.root_path);
                 let active = match current_loc {
-                    Location::Local(path) => path
-                        .to_string_lossy()
-                        .to_ascii_uppercase()
-                        .starts_with(&vol.short_name.to_ascii_uppercase()),
+                    Location::Local(path) => path_is_within_volume(path, &vol.root_path),
                     _ => false,
                 };
                 let frac = vol.used_fraction();
@@ -815,6 +813,8 @@ fn render_drives_section(
                 let title: SharedString = vol.display_name().into();
                 let vol_mid = vol.root_path.clone();
                 let vol_ctx = vol.clone();
+                let is_removable = vol.kind == DriveKind::Removable;
+                let vol_eject = vol.clone();
 
                 h_flex()
                     .id(("sb-drive", i))
@@ -900,6 +900,38 @@ fn render_drives_section(
                                     )),
                             ),
                     )
+                    .when(is_removable, |row| {
+                        row.child(
+                            div()
+                                .id(("sb-drive-eject-wrap", i))
+                                .flex_shrink_0()
+                                // Stop left-click mouse-down from bubbling to the row navigation handler.
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .on_mouse_down(MouseButton::Middle, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .child(
+                                    Button::new(("sb-drive-eject", i))
+                                        .with_size(Size::XSmall)
+                                        .ghost()
+                                        .icon(LucideIcon::Unplug)
+                                        .tooltip(i18n::tr("ctx.eject_drive"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.eject_removable_volume(
+                                                vol_eject.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                ),
+                        )
+                    })
             }))
             .children(ws.locked_luks_volumes.iter().enumerate().map(|(i, luks)| {
                 let title: SharedString = luks.display_title().into();

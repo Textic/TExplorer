@@ -201,6 +201,8 @@ ctx:
   customize_sidebar: "自定义侧边栏..."
   open_drive: "打开驱动器"
   drive_properties: "驱动器属性"
+  eject_drive: "弹出"
+  format_drive: "格式化..."
   new_remote_folder: "新建远程文件夹"
   hide_section: "隐藏分区"
   move_up: "上移"
@@ -568,3 +570,12 @@ disk:
   no_matching_files: "没有匹配的文件"
   no_matching_files_hint: "请清除当前筛选条件以查看最大文件。"
   no_files_found: "扫描未发现文件。"
+
+toast:
+  ejecting_drive: "正在弹出 %{drive}..."
+  drive_ejected: "已弹出 %{drive}，现在可以安全移除。"
+  drive_unmounted: "已卸载 %{drive}，现在可以安全移除。"
+  eject_failed: "无法弹出 %{drive}：%{error}"
+  drive_formatted: "%{drive} 格式化成功。"
+  format_tool_opened: "已打开 %{tool} 以格式化驱动器。"
+  format_failed: "无法格式化 %{drive}：%{error}"

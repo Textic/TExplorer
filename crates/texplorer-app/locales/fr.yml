@@ -201,6 +201,8 @@ ctx:
   customize_sidebar: "Personnaliser la barre latérale..."
   open_drive: "Ouvrir le lecteur"
   drive_properties: "Propriétés du lecteur"
+  eject_drive: "Éjecter"
+  format_drive: "Formater..."
   new_remote_folder: "Nouveau dossier distant"
   hide_section: "Masquer la section"
   move_up: "Monter"
@@ -568,3 +570,12 @@ disk:
   no_matching_files: "Aucun fichier correspondant"
   no_matching_files_hint: "Effacez les filtres actifs pour inspecter les plus gros fichiers."
   no_files_found: "Aucun fichier trouvé lors de l'analyse."
+
+toast:
+  ejecting_drive: "Éjection de %{drive}..."
+  drive_ejected: "%{drive} éjecté — vous pouvez le retirer en toute sécurité."
+  drive_unmounted: "%{drive} démonté — vous pouvez le retirer en toute sécurité."
+  eject_failed: "Impossible d'éjecter %{drive} : %{error}"
+  drive_formatted: "%{drive} formaté avec succès."
+  format_tool_opened: "%{tool} ouvert pour formater le lecteur."
+  format_failed: "Impossible de formater %{drive} : %{error}"
