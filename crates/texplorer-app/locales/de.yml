@@ -201,6 +201,8 @@ ctx:
   customize_sidebar: "Seitenleiste anpassen..."
   open_drive: "Laufwerk öffnen"
   drive_properties: "Laufwerkseigenschaften"
+  eject_drive: "Auswerfen"
+  format_drive: "Formatieren..."
   new_remote_folder: "Neuer entfernter Ordner"
   hide_section: "Abschnitt ausblenden"
   move_up: "Nach oben"
@@ -568,3 +570,12 @@ disk:
   no_matching_files: "Keine passenden Dateien"
   no_matching_files_hint: "Aktive Filter leeren, um die größten Dateien anzuzeigen."
   no_files_found: "Keine Dateien im Scan gefunden."
+
+toast:
+  ejecting_drive: "%{drive} wird ausgeworfen..."
+  drive_ejected: "%{drive} ausgeworfen — kann sicher entfernt werden."
+  drive_unmounted: "%{drive} ausgehängt — kann sicher entfernt werden."
+  eject_failed: "%{drive} konnte nicht ausgeworfen werden: %{error}"
+  drive_formatted: "%{drive} erfolgreich formatiert."
+  format_tool_opened: "%{tool} zum Formatieren des Laufwerks geöffnet."
+  format_failed: "%{drive} konnte nicht formatiert werden: %{error}"

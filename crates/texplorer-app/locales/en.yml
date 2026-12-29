@@ -201,6 +201,8 @@ ctx:
   customize_sidebar: "Customize Sidebar..."
   open_drive: "Open Drive"
   drive_properties: "Drive Properties"
+  eject_drive: "Eject"
+  format_drive: "Format..."
   new_remote_folder: "New Remote Folder"
   hide_section: "Hide Section"
   move_up: "Move Up"
@@ -568,3 +570,12 @@ disk:
   no_matching_files: "No matching files"
   no_matching_files_hint: "Clear active filters to inspect the largest files."
   no_files_found: "No files found in scan."
+
+toast:
+  ejecting_drive: "Ejecting %{drive}..."
+  drive_ejected: "%{drive} ejected — safe to remove."
+  drive_unmounted: "%{drive} unmounted — safe to remove."
+  eject_failed: "Could not eject %{drive}: %{error}"
+  drive_formatted: "%{drive} formatted successfully."
+  format_tool_opened: "Opened %{tool} to format the drive."
+  format_failed: "Could not format %{drive}: %{error}"

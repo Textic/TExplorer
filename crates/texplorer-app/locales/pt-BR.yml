@@ -201,6 +201,8 @@ ctx:
   customize_sidebar: "Personalizar barra lateral..."
   open_drive: "Abrir unidade"
   drive_properties: "Propriedades da unidade"
+  eject_drive: "Ejetar"
+  format_drive: "Formatar..."
   new_remote_folder: "Nova pasta remota"
   hide_section: "Ocultar seção"
   move_up: "Mover para cima"
@@ -568,3 +570,12 @@ disk:
   no_matching_files: "Nenhum arquivo correspondente"
   no_matching_files_hint: "Limpe os filtros ativos para inspecionar os maiores arquivos."
   no_files_found: "Nenhum arquivo encontrado na análise."
+
+toast:
+  ejecting_drive: "Ejetando %{drive}..."
+  drive_ejected: "%{drive} ejetada — seguro para remover."
+  drive_unmounted: "%{drive} desmontada — seguro para remover."
+  eject_failed: "Não foi possível ejetar %{drive}: %{error}"
+  drive_formatted: "%{drive} formatada com sucesso."
+  format_tool_opened: "%{tool} aberto para formatar a unidade."
+  format_failed: "Não foi possível formatar %{drive}: %{error}"

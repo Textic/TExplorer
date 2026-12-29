@@ -27,7 +27,7 @@ use gpui_kit::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use texplorer_core::{
     AccentPreset, AnimationMode, AppSession, AppSettings, ColorOverrides, ConfigLoadResult,
-    CustomScript, DetailsDisplayRow, FileEntry, FileKind, FolderSortStore, GroupBy, IconStyle,
+    CustomScript, DetailsDisplayRow, DriveKind, FileEntry, FileKind, FolderSortStore, GroupBy, IconStyle,
     KnownFolder, KnownFolderKind, Location, NetworkConnection, NetworkProtocol, PaneSide,
     ParsedNetworkUri, QuickAccessItem, SavedPaneState, SavedTabState, SearchScope, ShortcutAction,
     ShortcutPreset, SidebarSection, SizeUnit, DateFormat, SortColumn, SortSpec, SshAuthMode, TabModel,
@@ -55,24 +55,24 @@ use texplorer_ops::{
     unique_keep_both_path,
 };
 use texplorer_platform::{
-    DefaultExplorerStatus, DesktopAppEntry, DirectoryWatcher, FileLockStatus, FilePickerOptions,
-    LaunchIntent, LockedLuksVolume, NativeDragOutcome, NativeDropEvent, ShellWorker, TrashEntry,
-    TrashedItem, VideoNotify, VideoPlayerHandle, VideoStartOptions,
-    bring_current_process_window_to_front, connect_smb_share, create_hardlink, create_symlink,
-    cursor_screen_pos, resolve_smb_local_path, delete_network_password, delete_permanently_batch,
-    disconnect_smb_share, discover_directory_scripts, elevated_new_item, elevated_rename_item,
-    empty_trash, enable_default_explorer, get_clipboard_files, inspect_file_lock,
-    install_native_drop_target, is_access_denied_message, is_elevated, is_startup_prewarm_enabled,
-    launch_with_desktop_app, list_connected_smb_shares, list_gtk_bookmarks, list_known_folders,
-    list_locked_luks_volumes, list_open_with_apps, list_trash_items, list_volumes,
-    list_wsl_distros, load_network_password, move_to_trash_tracked, open_in_editor, open_item,
-    open_terminal_here, pick_files_dialog,
+    DefaultExplorerStatus, DesktopAppEntry, DirectoryWatcher, EjectOutcome, FileLockStatus,
+    FilePickerOptions, FormatVolumeOutcome, LaunchIntent, LockedLuksVolume, NativeDragOutcome,
+    NativeDropEvent, ShellWorker, TrashEntry, TrashedItem, VideoNotify, VideoPlayerHandle,
+    VideoStartOptions, bring_current_process_window_to_front, connect_smb_share, create_hardlink,
+    create_symlink, cursor_screen_pos, resolve_smb_local_path, delete_network_password,
+    delete_permanently_batch, disconnect_smb_share, discover_directory_scripts, eject_volume,
+    elevated_new_item, elevated_rename_item, empty_trash, enable_default_explorer, format_volume,
+    get_clipboard_files, inspect_file_lock, install_native_drop_target, is_access_denied_message,
+    is_elevated, is_startup_prewarm_enabled, launch_with_desktop_app, list_connected_smb_shares,
+    list_gtk_bookmarks, list_known_folders, list_locked_luks_volumes, list_open_with_apps,
+    list_trash_items, list_volumes, list_wsl_distros, load_network_password, move_to_trash_tracked,
+    open_in_editor, open_item, open_terminal_here, path_is_within_volume, pick_files_dialog,
     pick_folder_dialog, purge_trash_items, query_default_explorer_status, restore_all_trash_items,
     restore_trash_items, restore_windows_explorer, reveal_in_windows_explorer, run_custom_script,
     run_script_file, save_network_password, set_clipboard_files, set_linux_icon_theme,
-    set_startup_prewarm,
-    set_win_e_interception, spawn_as_desktop_user, spawn_video_player, start_native_file_drag,
-    system_prefers_dark_mode, unlock_and_mount_luks, watch_file_associations,
+    set_startup_prewarm, set_win_e_interception, spawn_as_desktop_user, spawn_video_player,
+    start_native_file_drag, system_prefers_dark_mode, unlock_and_mount_luks,
+    watch_file_associations,
 };
 use texplorer_vfs::archive::{
     compress_to_zip, extract_archive_all, extract_archive_entries, is_archive_password_error,
@@ -243,6 +243,14 @@ enum BgEvent {
     LuksUnlockFinished {
         device: String,
         result: Result<Option<PathBuf>, String>,
+    },
+    VolumeEjectFinished {
+        label: String,
+        result: Result<EjectOutcome, String>,
+    },
+    VolumeFormatFinished {
+        label: String,
+        result: Result<FormatVolumeOutcome, String>,
     },
     TrashLoaded(Result<Vec<TrashEntry>, String>),
     TrashActionDone {
@@ -1587,6 +1595,66 @@ impl Workspace {
                 }
                 Err(err) => {
                     self.show_toast(err, ToastKind::Error, window, cx);
+                }
+            },
+            BgEvent::VolumeEjectFinished { label, result } => {
+                self.refresh_volumes_async();
+                match result {
+                    Ok(EjectOutcome::Ejected) => {
+                        self.show_toast(
+                            i18n::tr1("toast.drive_ejected", "drive", label),
+                            ToastKind::Success,
+                            window,
+                            cx,
+                        );
+                    }
+                    Ok(EjectOutcome::Unmounted) => {
+                        self.show_toast(
+                            i18n::tr1("toast.drive_unmounted", "drive", label),
+                            ToastKind::Success,
+                            window,
+                            cx,
+                        );
+                    }
+                    Err(err) => {
+                        self.show_toast(
+                            i18n::tr2("toast.eject_failed", "drive", label, "error", err),
+                            ToastKind::Error,
+                            window,
+                            cx,
+                        );
+                    }
+                }
+            }
+            BgEvent::VolumeFormatFinished { label, result } => match result {
+                Ok(FormatVolumeOutcome::Formatted) => {
+                    self.refresh_volumes_async();
+                    self.show_toast(
+                        i18n::tr1("toast.drive_formatted", "drive", label),
+                        ToastKind::Success,
+                        window,
+                        cx,
+                    );
+                }
+                Ok(FormatVolumeOutcome::Cancelled) => {
+                    self.refresh_volumes_async();
+                }
+                Ok(FormatVolumeOutcome::LaunchedTool(tool)) => {
+                    self.show_toast(
+                        i18n::tr1("toast.format_tool_opened", "tool", tool),
+                        ToastKind::Info,
+                        window,
+                        cx,
+                    );
+                }
+                Err(err) => {
+                    self.refresh_volumes_async();
+                    self.show_toast(
+                        i18n::tr2("toast.format_failed", "drive", label, "error", err),
+                        ToastKind::Error,
+                        window,
+                        cx,
+                    );
                 }
             },
             BgEvent::TrashLoaded(res) => {
@@ -6150,6 +6218,72 @@ impl Workspace {
         self.known_folders = list_known_folders();
         self.wsl_distros = list_wsl_distros();
         cx.notify();
+    }
+
+    pub fn eject_removable_volume(
+        &mut self,
+        vol: VolumeInfo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if vol.kind != DriveKind::Removable {
+            return;
+        }
+        let label = vol.display_name();
+        let root = vol.root_path.clone();
+        let root_match = root.clone();
+        // Navigate all open tabs/panes off the volume and drop directory watchers before ejecting.
+        self.leave_panes_matching(
+            |loc| {
+                loc.as_local_path()
+                    .is_some_and(|p| path_is_within_volume(p, &root_match))
+            },
+            window,
+            cx,
+        );
+        self.show_toast(
+            i18n::tr1("toast.ejecting_drive", "drive", &label),
+            ToastKind::Info,
+            window,
+            cx,
+        );
+        let tx = self.bg_tx.clone();
+        tokio_runtime().spawn(async move {
+            let result = tokio::task::spawn_blocking(move || eject_volume(&root))
+                .await
+                .unwrap_or_else(|e| Err(format!("Eject task failed: {e}")));
+            let _ = tx.unbounded_send(BgEvent::VolumeEjectFinished { label, result });
+        });
+    }
+
+    pub fn format_removable_volume(
+        &mut self,
+        vol: VolumeInfo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if vol.kind != DriveKind::Removable {
+            return;
+        }
+        let label = vol.display_name();
+        let root = vol.root_path.clone();
+        let root_match = root.clone();
+        // Release open watchers/panes on the volume so the OS formatter is not blocked by TExplorer.
+        self.leave_panes_matching(
+            |loc| {
+                loc.as_local_path()
+                    .is_some_and(|p| path_is_within_volume(p, &root_match))
+            },
+            window,
+            cx,
+        );
+        let tx = self.bg_tx.clone();
+        tokio_runtime().spawn(async move {
+            let result = tokio::task::spawn_blocking(move || format_volume(&root))
+                .await
+                .unwrap_or_else(|e| Err(format!("Format task failed: {e}")));
+            let _ = tx.unbounded_send(BgEvent::VolumeFormatFinished { label, result });
+        });
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {

@@ -7,11 +7,12 @@ use gpui_kit::{
     div, prelude::*, px,
 };
 use texplorer_core::{
-    CustomScript, FileEntry, GroupBy, KnownFolder, KnownFolderKind, Location, NetworkConnection,
-    NetworkProtocol, PaneSide, ShortcutAction, SidebarSection, SortColumn, VolumeInfo,
-    smb_path_matches_share, smb_share_root,
+    CustomScript, DriveKind, FileEntry, GroupBy, KnownFolder, KnownFolderKind, Location,
+    NetworkConnection, NetworkProtocol, PaneSide, ShortcutAction, SidebarSection, SortColumn,
+    VolumeInfo, smb_path_matches_share, smb_share_root,
 };
 use texplorer_disk::{DiskScanTarget, NodeId};
+use texplorer_platform::supports_volume_format;
 use uuid::Uuid;
 
 use crate::i18n;
@@ -153,6 +154,8 @@ enum MenuAction {
     RemoteNewFolder(PaneSide, Uuid, String),
     RemoteRenameEntry(PaneSide, Uuid, String, String),
     RemoteDeleteEntry(PaneSide, Uuid, String, bool),
+    EjectVolume(VolumeInfo),
+    FormatVolume(VolumeInfo),
 }
 
 /// Renders the flat floating context menu clamped cleanly inside the viewport.
@@ -1370,6 +1373,27 @@ fn build_rows(ws: &Workspace, target: &ContextMenuTarget) -> Vec<MenuRow> {
                     action: MenuAction::OpenTerminal(vol.root_path.clone()),
                 },
             ]);
+            if vol.kind == DriveKind::Removable {
+                rows.push(MenuRow::Separator);
+                rows.push(MenuRow::Item {
+                    id: "ctx-vol-eject",
+                    label: i18n::tr("ctx.eject_drive").into(),
+                    shortcut: None,
+                    icon: MenuIcon::Lucide(LucideIcon::Unplug),
+                    danger: false,
+                    action: MenuAction::EjectVolume(vol.clone()),
+                });
+                if supports_volume_format() {
+                    rows.push(MenuRow::Item {
+                        id: "ctx-vol-format",
+                        label: i18n::tr("ctx.format_drive").into(),
+                        shortcut: None,
+                        icon: MenuIcon::Lucide(LucideIcon::HardDrive),
+                        danger: true,
+                        action: MenuAction::FormatVolume(vol.clone()),
+                    });
+                }
+            }
             if cfg!(target_os = "windows") {
                 rows.push(MenuRow::Item {
                     id: "ctx-vol-props",
@@ -1861,6 +1885,12 @@ fn execute_action(
         }
         MenuAction::RemoteDeleteEntry(side, conn_id, remote_path, is_dir) => {
             ws.delete_remote_entry(side, conn_id, remote_path, is_dir, cx);
+        }
+        MenuAction::EjectVolume(vol) => {
+            ws.eject_removable_volume(vol, window, cx);
+        }
+        MenuAction::FormatVolume(vol) => {
+            ws.format_removable_volume(vol, window, cx);
         }
     }
 }
